@@ -1,6 +1,8 @@
-"""Phase 3: build one offline HTML map of ships, picture strips and the outlines of real pictures.
+"""Build one offline HTML map of ships, picture strips and the outlines of real pictures.
 
     python -m orbital_shadow.webmap              data/map.html from live data (ships now, last 48 h, next 24 h)
+    python -m orbital_shadow.webmap --region panama           data/map-panama.html
+    python -m orbital_shadow.webmap --lat 27.6 --lon -82.8    data/map-custom.html, around any point
     python -m orbital_shadow.webmap --demo       data/demo_map.html from the saved snapshot (no internet)
     python -m orbital_shadow.webmap --snapshot   maintainers: refresh web/demo_snapshot.json from live data
 
@@ -9,12 +11,13 @@ Copernicus Browser links reach the internet, and only when you open them.
 """
 import argparse
 import json
+import math
 import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from orbital_shadow import catalogue, fetch, geo, passes, report
+from orbital_shadow import catalogue, fetch, geo, passes, regions, report
 from orbital_shadow.satellites import SATELLITES
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -22,6 +25,7 @@ MAP_FILE, DEMO_FILE, SNAPSHOT_FILE = "map.html", "demo_map.html", "demo_snapshot
 PAST_HOURS, NEXT_HOURS = 48, 24
 STRIP_HALF_S, STRIP_STEP_S = 360, 20  # draw each strip 6 min either side of the pass: ~2600 km, past the map's edges
 SHOWN_KINDS = ("GRD", "L1C", "L2")  # one file per picture piece is enough to draw; the others share its outline
+LAND_MARGIN_KM = 1500  # coastline drawn this far past the region, so zooming out still shows land
 DEMO_NOTICE = ("Demo: a saved snapshot from {when} UTC. Real ship positions (Digitraffic, CC BY 4.0) with "
                "made-up ship numbers, real orbits, and real ESA pictures.")
 
@@ -64,7 +68,7 @@ def pass_entry(p, sat_math, when, result=None, now=None):
             "in_picture": len(result.in_picture), "pictures": shown}
 
 
-def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None):
+def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None, region=regions.REGIONS["baltic"]):
     """Everything the page draws, as plain lists and dicts. `ids` replaces MMSIs (the demo uses made-up ones)."""
     sat_math = {name: passes.subpoint_of(s) for name, s in passes.load(orbit_records, SATELLITES).items()}
     past = report.past_checks(ships, now, PAST_HOURS, orbit_records, catalogue_records)
@@ -82,17 +86,52 @@ def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None):
     ids = ids or {s["mmsi"]: s["mmsi"] for s in ships}
     return {
         "built": f"{now:%Y-%m-%d %H:%M} UTC",
+        "region": region.title,
+        "area": None if region.feed else region.box,  # no ship feed: the map opens on the whole region
         "now": f"{now:%Y-%m-%dT%H:%M:%SZ}",
         "notice": notice,
         "past_hours": PAST_HOURS,
         "next_hours": NEXT_HOURS,
         "box": report.box_around(ships),
-        # [id, lat, lon, speed (null = unknown), passes it was in the picture on, passes whose strip covered it]
+        # [id, lat, lon, speed (null = unknown), passes it was in the picture on, passes whose strip covered it,
+        #  kind: ship / point]
         "ships": [[ids[s["mmsi"]], round(s["lat"], 4), round(s["lon"], 4),
                    s["sog"] if s["sog"] is not None and s["sog"] < 102.2 else None,  # AIS 102.3 = not available
-                   pictured.get(s["mmsi"], []), strip_passes.get(s["mmsi"], [])] for s in ships],
+                   pictured.get(s["mmsi"], []), strip_passes.get(s["mmsi"], []), s.get("kind", "ship")] for s in ships],
         "passes": entries,
     }
+
+
+def clip(ring, box):
+    """The part of a [[lon, lat], ...] ring inside box (lat min, lat max, lon min, lon max): Sutherland-Hodgman."""
+    lat0, lat1, lon0, lon1 = box
+
+    def cut(a, b, axis, value):
+        f = (value - a[axis]) / (b[axis] - a[axis])
+        return [round(a[0] + f * (b[0] - a[0]), 2), round(a[1] + f * (b[1] - a[1]), 2)]
+
+    for axis, value, keep in ((0, lon0, 1), (0, lon1, -1), (1, lat0, 1), (1, lat1, -1)):
+        inside = [keep * (p[axis] - value) >= 0 for p in ring]
+        out = []
+        for i, p in enumerate(ring):
+            if inside[i] != inside[i - 1]:
+                out.append(cut(ring[i - 1], p, axis, value))
+            if inside[i]:
+                out.append(p)
+        ring = out
+    return ring
+
+
+def land_for(region, web_dir=WEB_DIR):
+    """Coastline rings: the sharp 1:10m Baltic file, or the 1:50m world file cut to around the region."""
+    if region.name == "baltic":
+        return json.loads((web_dir / "land.json").read_text(encoding="utf-8"))
+    lat0, lat1, lon0, lon1 = region.box
+    dlat = LAND_MARGIN_KM / 111.32
+    dlon = dlat / max(math.cos(math.radians(max(abs(lat0), abs(lat1)))), 0.2)
+    box = (max(lat0 - dlat, -90), min(lat1 + dlat, 90), max(lon0 - dlon, -180), min(lon1 + dlon, 180))
+    rings = [clip(r, box) for r in json.loads((web_dir / "land_world.json").read_text(encoding="utf-8"))]
+    return [r for r in rings if len(r) >= 3]
 
 
 def _js(value):
@@ -139,20 +178,23 @@ def from_snapshot(snap):
     return build(ships, snap["orbits"], snap["catalogue"], now, notice=notice)
 
 
-def write_map(data_dir=fetch.DATA_DIR, web_dir=WEB_DIR, demo=False):
-    """Build data_dir/map.html (or demo_map.html from the saved snapshot) and return its path."""
+def map_file(region):
+    return MAP_FILE if region.name == "baltic" else f"map-{region.name}.html"
+
+
+def write_map(data_dir=fetch.DATA_DIR, web_dir=WEB_DIR, demo=False, region=regions.REGIONS["baltic"]):
+    """Build data_dir/map.html (map-<region>.html elsewhere, demo_map.html from the snapshot); return its path."""
     if demo:
         data = from_snapshot(json.loads((web_dir / SNAPSHOT_FILE).read_text(encoding="utf-8")))
     else:
         now = datetime.now(timezone.utc)
-        ships = fetch.ships()
+        ships = regions.targets(region)
         if not ships:
             raise ValueError("Digitraffic sent no ship positions")
-        data = build(ships, fetch.orbits(), None, now)
-    land = json.loads((web_dir / "land.json").read_text(encoding="utf-8"))
-    html = render(data, land, (web_dir / "template.html").read_text(encoding="utf-8"))
+        data = build(ships, fetch.orbits(), None, now, region=region)
+    html = render(data, land_for(region, web_dir), (web_dir / "template.html").read_text(encoding="utf-8"))
     data_dir.mkdir(parents=True, exist_ok=True)
-    out = data_dir / (DEMO_FILE if demo else MAP_FILE)
+    out = data_dir / (DEMO_FILE if demo else map_file(region))
     tmp = out.with_suffix(".tmp")
     tmp.write_text(html, encoding="utf-8")
     os.replace(tmp, out)  # swap in whole: a page reloading mid-build never sees half a file
@@ -164,14 +206,18 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--demo", action="store_true", help="build data/demo_map.html from the saved snapshot")
     group.add_argument("--snapshot", action="store_true", help="refresh web/demo_snapshot.json from live data")
+    regions.add_arguments(parser)
     args = parser.parse_args(argv)
+    region = regions.from_args(parser, args)
+    if (args.demo or args.snapshot) and region.name != "baltic":
+        parser.error("the demo snapshot is of the Baltic; --demo and --snapshot take no region")
     try:
         if args.snapshot:
             path = WEB_DIR / SNAPSHOT_FILE
             path.write_text(json.dumps(snapshot(datetime.now(timezone.utc)), separators=(",", ":")), encoding="utf-8")
             print(f"Snapshot written to {path}")
             return 0
-        path = write_map(demo=args.demo)
+        path = write_map(demo=args.demo, region=region)
     except (*fetch.NETWORK_ERRORS, ValueError, KeyError, fetch.RateLimited) as err:
         print(f"Could not build the map: {err}", file=sys.stderr)
         return 2

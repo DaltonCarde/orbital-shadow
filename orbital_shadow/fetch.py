@@ -91,8 +91,8 @@ def orbits(cache_dir=CACHE_DIR):
     return records
 
 
-def ships():
-    """Live ship positions in the Baltic from Digitraffic (CC BY 4.0, Fintraffic)."""
+def ships(box=BALTIC):
+    """Live ship positions inside `box` from Digitraffic (CC BY 4.0, Fintraffic), which covers the Baltic."""
     data = get_json(DIGITRAFFIC_URL, {"Digitraffic-User": APP, "Accept-Encoding": "gzip"})
     features = data.get("features") if isinstance(data, dict) else None
     if not isinstance(features, list):
@@ -105,9 +105,9 @@ def ships():
             lon, lat = (float(x) if x is not None else math.nan for x in f["geometry"]["coordinates"][:2])
         except (KeyError, TypeError, ValueError) as err:
             raise ValueError(f"Digitraffic sent a ship record in an unexpected shape: {err!r}") from err
-        # Skips AIS "no position" (91/181), blanks, and strays outside the Baltic (NaN fails every test).
-        if BALTIC[0] <= lat <= BALTIC[1] and BALTIC[2] <= lon <= BALTIC[3]:
-            out.append({"mmsi": mmsi, "lat": lat, "lon": lon, "sog": p.get("sog"), "time": stamp})
+        # Skips AIS "no position" (91/181), blanks, and strays outside the box (NaN fails every test).
+        if box[0] <= lat <= box[1] and box[2] <= lon <= box[3]:
+            out.append({"mmsi": mmsi, "lat": lat, "lon": lon, "sog": p.get("sog"), "time": stamp, "kind": "ship"})
     return out
 
 

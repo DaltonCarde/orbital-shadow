@@ -104,7 +104,7 @@ class Feeds(unittest.TestCase):
             {"geometry": {"coordinates": [181, 91]}, "properties": {"mmsi": 2, "sog": 0, "timestampExternal": 1000}},
         ]}
         with mock.patch.object(fetch, "get_json", return_value=answer) as get:
-            self.assertEqual(fetch.ships(), [{"mmsi": 1, "lat": 60.1, "lon": 24.9, "sog": 3.2, "time": 1.0}])
+            self.assertEqual(fetch.ships(), [{"mmsi": 1, "lat": 60.1, "lon": 24.9, "sog": 3.2, "time": 1.0, "kind": "ship"}])
         self.assertNotIn("@", get.call_args.args[1]["Digitraffic-User"])  # an app name, never a person
 
     def test_bad_ship_answer_is_an_error(self):

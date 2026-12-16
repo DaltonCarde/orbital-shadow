@@ -114,6 +114,10 @@ class Matching(unittest.TestCase):
         predicted = [("SENTINEL-1D", t), ("SENTINEL-1C", t + timedelta(hours=1))]
         real = [("SENTINEL-1D", t + timedelta(minutes=2)), ("SENTINEL-1D", t + timedelta(hours=5))]
         self.assertEqual(validate.score(predicted, real), (2, 1, 2, 1))
+        # Sentinel-2: a datatake starting 9 min before the pass still counts, one starting 9 min after doesn't
+        s2 = [("SENTINEL-2C", t)]
+        self.assertEqual(validate.score(s2, [("SENTINEL-2C", t - timedelta(minutes=9))], timedelta(minutes=45)), (1, 1, 1, 1))
+        self.assertEqual(validate.score(s2, [("SENTINEL-2C", t + timedelta(minutes=9))], timedelta(minutes=45)), (1, 0, 1, 0))
 
     def test_box_is_whole_degrees_around_the_ships(self):
         self.assertEqual(report.box_around([ship(1, 59.5, 24.2), ship(2, 60.0, 25.9)]), (59, 61, 24, 26))

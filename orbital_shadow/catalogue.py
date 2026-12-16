@@ -15,8 +15,10 @@ Product = namedtuple("Product", "satellite group start name kind mode footprint 
 Check = namedtuple("Check", "status pictures in_picture")  # in_picture: {mmsi: Product holding that ship}
 
 FAMILIES = ("SENTINEL-1", "SENTINEL-2", "LANDSAT")
-# Passes of one satellite are 100 min apart, so a wide window can't pick up the wrong pass; it needs to be
-# wide because a Sentinel-2 file carries its datatake's start time, minutes before it reaches the Baltic.
+# Passes of one satellite are 100 min apart, so a wide window can't pick up the wrong pass. It reaches far
+# back because a Sentinel-2 file carries its datatake's start time: minutes before the Baltic, 9 min before
+# Hormuz (2026-12-13), and longer datatakes start earlier still. Half an orbit is the safe limit.
+MATCH_BEFORE = timedelta(minutes=45)
 MATCH = timedelta(minutes=10)
 # How long after a pass its pictures may still be missing. Checked 2026-12-16: Sentinel-1 about 1 h,
 # Sentinel-2 L1C 2-3 h, Landsat Level-2 about 11 days.
@@ -120,7 +122,7 @@ def rank(product):
 def check(p, found, now):
     """Was a picture taken on predicted pass `p`, and which of its ships are really inside one?"""
     times = [when for _, when, _ in p.ships]
-    lo, hi = min(times) - MATCH, max(times) + MATCH
+    lo, hi = min(times) - MATCH_BEFORE, max(times) + MATCH
     mine = [x for x in found if x.satellite == p.satellite and lo <= x.start <= hi]
     in_picture = {}
     for ship, _, _ in p.ships:

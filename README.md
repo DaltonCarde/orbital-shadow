@@ -18,7 +18,7 @@ That answers questions people tracking ships ask every day: *"Is there a free ra
 
 ## Does it work?
 
-Over 14 days at two Baltic test points (Helsinki and Bornholm), it predicted **every real Sentinel picture** in ESA's catalogue, each one within 3 minutes: 40 of 40 when first checked, 38 of 38 for the window ending 2026-12-16 12:00 UTC. About a third of its predicted passes had no picture, because ESA doesn't switch the sensors on for every pass. That's why `report --past` checks every pass against the catalogue.
+Over 14 days at two Baltic test points (Helsinki and Bornholm), it predicted **every real Sentinel picture** in ESA's catalogue (Sentinel-1 within 3 minutes, Sentinel-2 on the same pass): 40 of 40 when first checked, 38 of 38 for the window ending 2026-12-16 12:00 UTC. About a third of its predicted passes had no picture, because ESA doesn't switch the sensors on for every pass. That's why `report --past` checks every pass against the catalogue.
 
 Check it yourself (about 20 seconds, four catalogue searches):
 
@@ -34,7 +34,9 @@ Bornholm  SENTINEL-1      20             10            10        10
 Bornholm  SENTINEL-2       9              9             9         9
 ```
 
-The window always ends a few hours ago, so your numbers will differ a little from these.
+The window always ends a few hours ago, so your numbers will differ a little from these. Score any other spot with `--lat` and `--lon`. At the Strait of Hormuz (26.0 N, 56.5 E) it predicted 4 of 4 real pictures over the 7 days to 2026-12-16.
+
+Sentinel-2 files carry the start time of their whole recording, which can begin far away: 9 minutes before the pass at Hormuz. So a Sentinel-2 picture counts if the pass comes up to 45 minutes after that time. A satellite can't pass the same spot twice in 45 minutes, so this can't match the wrong pass.
 
 ## Quick start
 
@@ -50,6 +52,8 @@ python -m venv .venv
 .venv\Scripts\python.exe -m orbital_shadow.validate                 # score predictions against real pictures
 .venv\Scripts\python.exe -m orbital_shadow.webmap                   # data/map.html: the live offline map
 .venv\Scripts\python.exe -m orbital_shadow.webmap --demo            # data/demo_map.html from the saved snapshot, no internet
+.venv\Scripts\python.exe -m orbital_shadow.report --region strait-of-hormuz --past   # another preset area
+.venv\Scripts\python.exe -m orbital_shadow.webmap --lat 27.6 --lon -82.8            # data/map-custom.html around any point
 .venv\Scripts\python.exe -m unittest discover tests               # offline self-tests
 ```
 
@@ -61,6 +65,22 @@ SENTINEL-2A  2026-12-16 09:43  optical            385  13 with too little sun
 SENTINEL-1D  2026-12-16 15:32  radar              269
 SENTINEL-1C  2026-12-16 16:20  radar              306
 ```
+
+### Anywhere on Earth: `--region` and `--lat/--lon`
+
+The orbits and the picture catalogues are global, so every command takes an area:
+
+| `--region` | Area | Targets |
+|---|---|---|
+| `baltic` (default) | Baltic Sea | live ships from Digitraffic |
+| `tampa-gulf` | Tampa Bay and the eastern Gulf of Mexico | the area's centre point |
+| `english-channel` | English Channel | the area's centre point |
+| `strait-of-hormuz` | Strait of Hormuz | the area's centre point |
+| `panama` | Panama Canal approaches | the area's centre point |
+
+`--lat 27.6 --lon -82.8` looks at a box reaching 150 km each way around that point instead. It must lie within 80 degrees of the equator and away from the date line (longitude 180), where the map can't wrap around.
+
+Only the Baltic has a free ship feed that needs no key. Elsewhere the passes are checked against the area's centre point. The map draws the coastline from Natural Earth's 1:50m world file, cut to about 1500 km around the area.
 
 ### Looking back: `--past`
 
@@ -124,7 +144,7 @@ Radar satellites look sideways, so a ship right under one is **not** in its pict
 - **Orbits:** [CelesTrak](https://celestrak.org/) general perturbations data. CelesTrak updates every 2 hours and blocks IPs that download more often or keep hitting errors, so orbits are saved in `data/orbits/`. After one failed download the tool leaves CelesTrak alone for 2 hours and uses the saved copy.
 - **Real pictures:** the [Copernicus Data Space](https://dataspace.copernicus.eu/) OData catalogue (Sentinel data is free and open; searching and quicklooks need no account) and [Earth Search](https://earth-search.aws.element84.com/v1) for Landsat (USGS data, public domain). Each run sends one search per satellite family and saves the answer for an hour in `data/catalogue/`, so repeat runs ask nothing.
 
-- **Coastline:** [Natural Earth](https://www.naturalearthdata.com/) 1:10m land (public domain), cut to the Baltic (52-68.5 N, 6-37 E), thinned to about 1 km and rounded to 0.01 degree in `web/land.json` (112 KB).
+- **Coastline:** [Natural Earth](https://www.naturalearthdata.com/) land (public domain). Baltic: 1:10m, cut to 52-68.5 N, 6-37 E, thinned to about 1 km and rounded to 0.01 degree in `web/land.json` (112 KB). Elsewhere: 1:50m, thinned to about 5 km in `web/land_world.json` (296 KB), cut to the area when a map is built.
 
 Positions come from ship transponders (AIS). Ships can switch them off, and the feed only covers the Baltic around Finland.
 

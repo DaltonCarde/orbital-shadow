@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OrbitalShadow: which free satellite pictures caught which Baltic ships</title>
+<title>OrbitalShadow: which free satellite pictures caught which ships</title>
 <style>
 :root {
   color-scheme: dark;
@@ -148,19 +148,19 @@ footer p { margin: 0 0 6px; }
     <svg class="mark" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
       <circle class="earth" cx="11" cy="11" r="6"/><ellipse class="orbit" cx="11" cy="11" rx="10" ry="3.6" transform="rotate(-28 11 11)"/>
     </svg>
-    <span class="name">OrbitalShadow</span><span class="scope">Baltic Sea</span>
+    <span class="name">OrbitalShadow</span><span class="scope" id="scope"></span>
   </div>
   <p class="stamp num" id="stamp"></p>
 </header>
 <main>
   <section aria-labelledby="title">
-    <h1 id="title">Which free satellite pictures caught which ships</h1>
+    <h1 id="title">Which free satellite pictures caught which <span class="noun-pl">ships</span></h1>
     <p class="finding" id="finding"></p>
     <p class="notice" id="notice" hidden></p>
   </section>
 
   <dl class="kpis" aria-label="Summary">
-    <div class="kpi"><dt>Ships in the feed</dt><dd class="num" id="k-ships"></dd></div>
+    <div class="kpi"><dt><span class="noun-pl cap">Ships</span> on the map</dt><dd class="num" id="k-ships"></dd></div>
     <div class="kpi"><dt>Inside a real picture</dt><dd class="num" id="k-pic"></dd></div>
     <div class="kpi"><dt>Passes with a picture</dt><dd class="num" id="k-passes"></dd></div>
     <div class="kpi"><dt>Next pass</dt><dd class="num" id="k-next"></dd></div>
@@ -177,12 +177,12 @@ footer p { margin: 0 0 6px; }
         <div class="zoom">
           <button class="pill" type="button" id="zin" aria-label="Zoom in">+</button>
           <button class="pill" type="button" id="zout" aria-label="Zoom out">&minus;</button>
-          <button class="pill" type="button" id="zfit">Fit ships</button>
+          <button class="pill" type="button" id="zfit">Fit <span class="noun-pl">ships</span></button>
         </div>
       </div>
       <div class="map-wrap" id="wrap" tabindex="0" aria-describedby="map-help">
         <svg id="map" role="img" aria-labelledby="map-label" preserveAspectRatio="xMidYMid meet">
-          <title id="map-label">Map of the Baltic Sea with ships, satellite picture strips and real picture outlines</title>
+          <title id="map-label">Map with ships, satellite picture strips and real picture outlines</title>
           <g id="g-land"></g><g id="g-grid"></g><g id="g-strips"></g><g id="g-pics"></g><g id="g-ships"></g>
         </svg>
         <div class="tip num" id="tip" hidden></div>
@@ -195,7 +195,7 @@ footer p { margin: 0 0 6px; }
     <aside class="side">
       <section class="card" aria-labelledby="detail-h" aria-live="polite">
         <div class="card-head"><h2 id="detail-h">Details</h2><button class="pill" type="button" id="clear" hidden>Clear</button></div>
-        <div id="detail"><p class="muted">Pick a pass from the list, or click a ship on the map.</p></div>
+        <div id="detail"><p class="muted">Pick a pass from the list, or click a <span class="noun">ship</span> on the map.</p></div>
       </section>
       <section class="card" aria-labelledby="list-h">
         <div class="card-head"><h2 id="list-h">Passes</h2><span class="muted num" id="list-count"></span></div>
@@ -205,8 +205,8 @@ footer p { margin: 0 0 6px; }
   </div>
 
   <footer>
-    <p>Strips are where each satellite <em>can</em> look; green outlines are pictures ESA really took (from the Copernicus catalogue), and a ship counts only if it sits inside one.
-       Ship positions are from when the map was built, so past passes assume each ship stayed put: reliable for anchored ships, rough for moving ones.</p>
+    <p>Strips are where each satellite <em>can</em> look; green outlines are pictures ESA really took (from the Copernicus catalogue), and a ship or other target counts only if it sits inside one.
+       Positions are from when the map was built, so past passes assume each target stayed put: reliable for anchored ships and fixed points, rough for moving ones.</p>
     <p>Data: ship positions <a href="https://www.digitraffic.fi/en/" rel="noopener">Digitraffic</a> &copy; Fintraffic, CC BY 4.0;
        contains modified Copernicus Sentinel data (ESA); Landsat courtesy of USGS; orbits from CelesTrak; coastline from Natural Earth (public domain).
        Made with <a href="https://github.com/DaltonCarde/orbital-shadow" rel="noopener">OrbitalShadow</a>.</p>
@@ -224,11 +224,16 @@ const svg = $("map"), wrap = $("wrap"), tip = $("tip");
 const midLat = (DATA.box[0] + DATA.box[1]) / 2;
 const K = Math.cos(midLat * Math.PI / 180);  // squeeze longitude so the Baltic isn't stretched sideways
 const proj = (lat, lon) => [lon * K * S, -lat * S];
-const STATUS = { imaged: "imaged", missed: "ships outside picture", none: "no picture", pending: "not published yet",
+// Where there is no keyless ship feed the map shows other targets, so the words follow what is on it.
+const NOUN = DATA.ships.every((s) => (s[6] || "ship") === "ship") ? "ship" : "target";
+const KIND = { ship: "Ship", point: "Centre point" };
+const label = (s) => s[6] === "point" ? KIND.point : `${KIND[s[6]] || "Ship"} ${s[0]}`;
+const NOUN_CAP = NOUN[0].toUpperCase() + NOUN.slice(1);
+const STATUS = { imaged: "imaged", missed: `${NOUN}s outside picture`, none: "no picture", pending: "not published yet",
                  next: "upcoming", overhead: "overhead now" };
 const STATUS_LONG = {
-  imaged: "ESA took a picture on this pass, and the ships counted below sit inside it.",
-  missed: "ESA took a picture on this pass, but none of these ships sit inside its outline.",
+  imaged: `ESA took a picture on this pass, and the ${NOUN}s counted below sit inside it.`,
+  missed: `ESA took a picture on this pass, but none of these ${NOUN}s sit inside its outline.`,
   none: "ESA did not switch the sensor on for this pass: no picture exists.",
   pending: "Too recent: the picture may exist but is not in the catalogue yet.",
   next: "A future pass: the strip shows where it can look. Whether ESA switches the sensor on is not known yet.",
@@ -250,7 +255,7 @@ function h(tag, attrs = {}, parent = null, text = null) {
   if (parent) parent.appendChild(node);
   return node;
 }
-const ships = (n) => `${n} ship${n === 1 ? "" : "s"}`;
+const ships = (n) => `${n} ${NOUN}${n === 1 ? "" : "s"}`;
 function safeUrl(url) { return typeof url === "string" && url.startsWith("https://") ? url : null; }
 function ringPath(points, latFirst) {
   return points.map((p, i) => {
@@ -332,7 +337,7 @@ function renderList() {
   const shown = passes.filter((p) => p.when === view);
   if (view === "past") shown.reverse();  // newest first
   $("list-count").textContent = `${shown.length} passes`;
-  if (!shown.length) h("li", {}, list).appendChild(h("p", { class: "empty-list" }, null, "No passes cover these ships in this window."));
+  if (!shown.length) h("li", {}, list).appendChild(h("p", { class: "empty-list" }, null, `No passes cover these ${NOUN}s in this window.`));
   for (const p of shown) {
     const li = h("li", {}, list);
     const b = h("button", { type: "button", class: "pass", "aria-pressed": String(p.i === picked) }, li);
@@ -349,10 +354,10 @@ function renderList() {
 
 function renderLegend() {
   const items = view === "past"
-    ? [["dot", "var(--imaged)", "Ship inside a real picture"], ["dot", "#cfd2d8", "Ship in a strip, not in a picture"],
-       ["dot", "var(--muted)", "Ship not covered"], ["box", "var(--imaged)", "Real picture outline"],
+    ? [["dot", "var(--imaged)", `${NOUN_CAP} inside a real picture`], ["dot", "#cfd2d8", `${NOUN_CAP} in a strip, not in a picture`],
+       ["dot", "var(--muted)", `${NOUN_CAP} not covered`], ["box", "var(--imaged)", "Real picture outline"],
        ["box", "var(--radar)", "Radar strip (dashed: past)"], ["box", "var(--optical)", "Camera strip"]]
-    : [["dot", "#cfd2d8", "Ship in an upcoming strip"], ["dot", "var(--muted)", "Ship not covered"],
+    : [["dot", "#cfd2d8", `${NOUN_CAP} in an upcoming strip`], ["dot", "var(--muted)", `${NOUN_CAP} not covered`],
        ["box", "var(--radar)", "Radar strip (Sentinel-1)"], ["box", "var(--optical)", "Camera strip (Sentinel-2, Landsat)"]];
   const legend = $("legend");
   legend.replaceChildren();
@@ -376,14 +381,14 @@ function pickPass(i) {
   picked = i; pickedShip = null;
   const box = $("detail");
   box.replaceChildren();
-  if (i === null) { box.appendChild(h("p", { class: "muted" }, null, "Pick a pass from the list, or click a ship on the map.")); render(); return; }
+  if (i === null) { box.appendChild(h("p", { class: "muted" }, null, `Pick a pass from the list, or click a ${NOUN} on the map.`)); render(); return; }
   const p = passes[i];
   h("h3", {}, box, `${p.sat} · ${when(p.t)} UTC`);
   h("p", { class: "muted" }, box, `${p.kind === "radar" ? "Radar" : "Camera"} pass, ${ago(p.t)}.`);
   h("p", {}, box, STATUS_LONG[p.status]);
   const dl = h("dl", { class: "num" }, box);
   const row = (k, v) => { h("dt", {}, dl, k); h("dd", {}, dl, v); };
-  row("Ships in strip", String(p.in_strip));
+  row(`${NOUN_CAP}s in strip`, String(p.in_strip));
   if (p.when === "past") row("Inside a picture", p.status === "imaged" || p.status === "missed" ? String(p.in_picture) : "-");
   if (p.mode && p.mode !== "-") row("Radar mode", p.mode === "IW" ? "IW (250 km wide)" : p.mode === "EW" ? "EW (400 km wide, sea ice)" : p.mode);
   if (p.dark) row("Too dark", `${ships(p.dark)} (camera needs sun)`);
@@ -408,9 +413,9 @@ function pickShip(i) {
   picked = null; pickedShip = i;
   const s = DATA.ships[i], box = $("detail");
   box.replaceChildren();
-  h("h3", {}, box, `Ship ${s[0]}`);
+  h("h3", {}, box, label(s));
   h("p", { class: "muted num" }, box, `${s[1].toFixed(3)}, ${s[2].toFixed(3)} · speed ${s[3] === null ? "unknown" : s[3] + " kn"}`);
-  if (s[3] !== null && s[3] > 1) h("p", {}, box, "This ship is moving, so past passes use a rough position.");
+  if (s[3] !== null && s[3] > 1) h("p", {}, box, "This one is moving, so past passes use a rough position.");
   const pics = s[4].map((n) => passes[n]);
   h("p", {}, box, pics.length ? `Inside ${pics.length} real picture${pics.length > 1 ? "s" : ""} in the last ${DATA.past_hours} h:`
     : `Not inside any real picture in the last ${DATA.past_hours} h.`);
@@ -446,7 +451,11 @@ function zoomTo(points, pad = 0.15) {
   vb = { x: x0 - w * pad, y: y0 - hh * pad, w: w * (1 + 2 * pad), h: hh * (1 + 2 * pad) };
   applyView();
 }
-function fitShips() { zoomTo(DATA.ships.map((s) => [s[1], s[2]]), 0.05); }
+function fitShips() {
+  const a = DATA.area;  // regions without a ship feed: show the whole region, not just its few targets
+  const corners = a ? [[a[0], a[2]], [a[1], a[3]]] : [];
+  zoomTo(DATA.ships.map((s) => [s[1], s[2]]).concat(corners), 0.05);
+}
 function zoom(factor, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2) {
   vb = { x: cx - (cx - vb.x) * factor, y: cy - (cy - vb.y) * factor, w: vb.w * factor, h: vb.h * factor };
   applyView();
@@ -474,7 +483,7 @@ svg.addEventListener("pointermove", (e) => {
   const i = e.target.dataset ? e.target.dataset.i : undefined;
   if (i === undefined) { tip.hidden = true; return; }
   const s = DATA.ships[+i];
-  tip.textContent = `Ship ${s[0]} · ${s[3] === null ? "speed unknown" : s[3] + " kn"} · ${s[4].length} picture${s[4].length === 1 ? "" : "s"}`;
+  tip.textContent = `${label(s)} · ${s[3] === null ? "speed unknown" : s[3] + " kn"} · ${s[4].length} picture${s[4].length === 1 ? "" : "s"}`;
   const box = wrap.getBoundingClientRect();
   tip.style.left = `${Math.min(e.clientX - box.left + 12, box.width - 220)}px`;
   tip.style.top = `${e.clientY - box.top + 12}px`;
@@ -509,7 +518,11 @@ window.addEventListener("resize", applyView);
 const past = passes.filter((p) => p.when === "past"), next = passes.filter((p) => p.when === "next");
 const inPic = DATA.ships.filter((s) => s[4].length).length;
 const imaged = past.filter((p) => p.status === "imaged").length;
-$("stamp").textContent = `Built ${DATA.built} · ${DATA.ships.length} ships`;
+$("scope").textContent = DATA.region || "Baltic Sea";
+document.querySelectorAll(".noun").forEach((n) => { n.textContent = NOUN; });
+document.querySelectorAll(".noun-pl").forEach((n) => { n.textContent = n.classList.contains("cap") ? NOUN_CAP + "s" : NOUN + "s"; });
+$("map-label").textContent = `Map of ${DATA.region || "the Baltic Sea"} with ${NOUN}s, satellite picture strips and real picture outlines`;
+$("stamp").textContent = `Built ${DATA.built} · ${ships(DATA.ships.length)}`;
 $("past-h").textContent = DATA.past_hours; $("next-h").textContent = DATA.next_hours;
 $("k-ships").textContent = DATA.ships.length;
 $("k-pic").replaceChildren(document.createTextNode(`${inPic}`), h("span", { class: "sub" }, null, `in the last ${DATA.past_hours} h`));
@@ -518,12 +531,12 @@ $("k-passes").replaceChildren(document.createTextNode(`${imaged} of ${past.lengt
 if (next.length) {
   $("k-next").replaceChildren(document.createTextNode(`${when(next[0].t)} UTC`), h("span", { class: "sub" }, null, `${next[0].sat}, ${ships(next[0].in_strip)}`));
 } else $("k-next").textContent = "none in window";
-$("finding").textContent = `In the last ${DATA.past_hours} h, ${inPic} of ${DATA.ships.length} ships sat inside a real `
+$("finding").textContent = `In the last ${DATA.past_hours} h, ${inPic} of ${ships(DATA.ships.length)} sat inside a real `
   + `satellite picture, on ${imaged} of ${past.length} passes. ` + (next.length
   ? `Next: ${next[0].sat} at ${when(next[0].t)} UTC over ${ships(next[0].in_strip)}.` : "");
 if (DATA.notice) { $("notice").textContent = DATA.notice; $("notice").hidden = false; }
 else if (Date.now() - new Date(DATA.now) > 2 * 3600 * 1000) {
-  $("notice").textContent = `Built ${DATA.built}: ships and upcoming passes are out of date. Rebuild with python -m orbital_shadow.webmap`;
+  $("notice").textContent = `Built ${DATA.built}: positions and upcoming passes are out of date. Rebuild with python -m orbital_shadow.webmap`;
   $("notice").hidden = false;
 }
 

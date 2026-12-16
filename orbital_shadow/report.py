@@ -1,10 +1,12 @@
-"""Which free satellite pictures will cover the ships in the Baltic, and when.
+"""Which free satellite pictures will cover the ships (or another area), and when.
 
     python -m orbital_shadow.report                  next 24 h of passes over the ships
     python -m orbital_shadow.report --hours 12
     python -m orbital_shadow.report --mmsi 230123456  one ship's next pass from each satellite
     python -m orbital_shadow.report --past            last 48 h: was a picture really taken? with links
     python -m orbital_shadow.report --past 24 --mmsi 230123456 --save-previews
+    python -m orbital_shadow.report --region strait-of-hormuz      another preset area
+    python -m orbital_shadow.report --lat 27.6 --lon -82.8 --past  any point on Earth
 """
 import argparse
 import math
@@ -12,7 +14,7 @@ import statistics
 import sys
 from datetime import datetime, timedelta, timezone
 
-from orbital_shadow import catalogue, fetch, passes
+from orbital_shadow import catalogue, fetch, passes, regions
 from orbital_shadow.satellites import SATELLITES
 
 NOW_WINDOW_S = 300  # a pass this close to now is "overhead now"
@@ -114,10 +116,14 @@ def print_ship_past(checks, ship, hours, save_previews):
     print("Uses the ship's position now: reliable if it was anchored or moored, rough if it was moving.")
 
 
-def print_area(ships, now):
+def print_area(ships, now, region):
+    if region.feed is None:
+        lat, lon = regions.centre(region)
+        print(f"Area: {region.title}. No keyless ship feed here, so passes are checked at its centre, {lat:.3f}, {lon:.3f}")
+        return
     ages = [(now.timestamp() - s["time"]) / 60 for s in ships]
     _, radius = passes.area(ships)
-    print(f"Ships: {len(ships)} from Digitraffic (Baltic Sea), positions median {statistics.median(ages):.0f} min old")
+    print(f"Ships: {len(ships)} from Digitraffic ({region.title}), positions median {statistics.median(ages):.0f} min old")
     print(f"Area: a {radius:.0f} km circle around them")
 
 
@@ -162,20 +168,24 @@ def main(argv=None):
     parser.add_argument("--past", type=int, nargs="?", const=48, metavar="HOURS",
                         help="look back instead (default 48 h): was a picture really taken? with links")
     parser.add_argument("--save-previews", action="store_true", help="with --past: save quicklook JPEGs in data/previews")
+    regions.add_arguments(parser)
     args = parser.parse_args(argv)
+    region = regions.from_args(parser, args)
     if not 1 <= args.hours <= 72:
         parser.error("--hours must be between 1 and 72 (orbit data gets less accurate further out)")
     if args.past is not None and not 1 <= args.past <= MAX_PAST_HOURS:
         parser.error(f"--past must be between 1 and {MAX_PAST_HOURS} hours")
     if args.save_previews and args.past is None:
         parser.error("--save-previews needs --past")
+    if args.mmsi is not None and region.feed is None:
+        parser.error(f"--mmsi needs a ship feed, and {region.title} has none without a key")
     now = datetime.now(timezone.utc)
     try:
-        ships = fetch.ships()
+        ships = regions.targets(region)
         if not ships:
             print("Digitraffic sent no ship positions.", file=sys.stderr)
             return 1
-        print_area(ships, now)
+        print_area(ships, now, region)
         if args.mmsi is not None:
             ships = [s for s in ships if s["mmsi"] == args.mmsi]
             if not ships:
