@@ -8,7 +8,13 @@ Then it checks the real image catalogues: was a picture **actually taken** on ea
 
 That answers questions people tracking ships ask every day: *"Is there a free radar picture of this ship from yesterday?"* and *"When does the next one come?"*
 
-> Status: Phase 2. Pass prediction, plus a check of every past pass against the real catalogues with picture links. See [PRD.md](PRD.md).
+> Status: Phase 3. Pass prediction, a check of every past pass against the real catalogues, and an offline map. See [PRD.md](PRD.md).
+
+![OrbitalShadow map: Baltic ships, a Sentinel-1 radar strip in orange, and the real picture outlines inside it, with only the ships inside those outlines in green](docs/demo.jpg)
+
+*The demo map (`python -m orbital_shadow.webmap --demo`). The orange band is where Sentinel-1D **could** look on 16 Dec at 04:16 UTC. Its strip covered 137 ships, but ESA's real IW picture (the outlined slices) is narrower, so only 67 ships (green) were really photographed.*
+
+**[Try the demo map in your browser](https://daltoncarde.github.io/orbital-shadow/)**: nothing to install. (The link works once the repository is on GitHub with Pages turned on.)
 
 ## Does it work?
 
@@ -42,6 +48,8 @@ python -m venv .venv
 .venv\Scripts\python.exe -m orbital_shadow.report --past            # last 48 h: was a picture really taken?
 .venv\Scripts\python.exe -m orbital_shadow.report --past 24 --mmsi 230123456 --save-previews
 .venv\Scripts\python.exe -m orbital_shadow.validate                 # score predictions against real pictures
+.venv\Scripts\python.exe -m orbital_shadow.webmap                   # data/map.html: the live offline map
+.venv\Scripts\python.exe -m orbital_shadow.webmap --demo            # data/demo_map.html from the saved snapshot, no internet
 .venv\Scripts\python.exe -m unittest discover tests               # offline self-tests
 ```
 
@@ -74,7 +82,18 @@ SENTINEL-1D  2026-12-16 15:32  -          269          -  not in the catalogue y
 - **browser:** opens the full picture in [Copernicus Browser](https://browser.dataspace.copernicus.eu/). It first asks you to log in or click "use anonymously" (which means accepting its cookie terms). Downloading full products needs a free Copernicus account.
 - **Landsat:** yes/no plus a USGS link only. Its previews need a USGS login, and Baltic December scenes don't exist (the sun is too low).
 
-With `--mmsi`, the past view uses the ship's position **now**. That's reliable for an anchored or moored ship and rough for one that was moving. Ship history comes in Phase 3.
+With `--mmsi`, the past view uses the ship's position **now**. That's reliable for an anchored or moored ship and rough for one that was moving. Ship history comes in Phase 4.
+
+## The map
+
+`python -m orbital_shadow.webmap` writes `data/map.html`. Double-click to open it in any browser. It's one self-contained file: no server, no map tiles, no outside scripts. Only the quicklook pictures and the "Open in Copernicus Browser" links use the internet, and only when you open them.
+
+- **Last 48 h tab:** green outlines are pictures ESA really took. Ships inside one are green; light gray ships were in a strip but not in a picture. Pick a pass from the list to see its strip, its outlines, the quicklook and the links.
+- **Next 24 h tab:** where each satellite can look next (orange = radar, blue = camera). Whether ESA switches the sensor on isn't known in advance. A pass overhead right now pulses (not if your system asks for reduced motion).
+- **Click a ship** to list every real picture it was in, with links, and its next strip.
+- **Moving around:** drag or use the arrow keys, zoom with the wheel or the + and - buttons, Esc clears the selection. The page fits phone screens too.
+- **Old data warning:** if the map was built more than 2 hours ago, an amber line says so.
+- **Demo:** `--demo` builds `data/demo_map.html` from `web/demo_snapshot.json`: a saved snapshot from 2026-12-16 with real ship positions (ship numbers replaced by 1, 2, 3...), real orbits and real ESA pictures. GitHub Actions publishes it to Pages on every push (`.github/workflows/pages.yml`). `--snapshot` refreshes the snapshot from live data.
 
 ## How it works
 
@@ -87,6 +106,7 @@ With `--mmsi`, the past view uses the ship's position **now**. That's reliable f
 | Catalogue | `orbital_shadow/catalogue.py` | Groups catalogue files into pictures, matches them to passes, and checks each ship against the picture's real outline |
 | Report | `orbital_shadow/report.py` | The command you run |
 | Validate | `orbital_shadow/validate.py` | Scores the predictions against real pictures at two test points |
+| Map | `orbital_shadow/webmap.py` + `web/template.html` | Packs ships, strips and real picture outlines into one offline HTML page |
 
 ### The picture strips
 
@@ -104,14 +124,16 @@ Radar satellites look sideways, so a ship right under one is **not** in its pict
 - **Orbits:** [CelesTrak](https://celestrak.org/) general perturbations data. CelesTrak updates every 2 hours and blocks IPs that download more often or keep hitting errors, so orbits are saved in `data/orbits/`. After one failed download the tool leaves CelesTrak alone for 2 hours and uses the saved copy.
 - **Real pictures:** the [Copernicus Data Space](https://dataspace.copernicus.eu/) OData catalogue (Sentinel data is free and open; searching and quicklooks need no account) and [Earth Search](https://earth-search.aws.element84.com/v1) for Landsat (USGS data, public domain). Each run sends one search per satellite family and saves the answer for an hour in `data/catalogue/`, so repeat runs ask nothing.
 
+- **Coastline:** [Natural Earth](https://www.naturalearthdata.com/) 1:10m land (public domain), cut to the Baltic (52-68.5 N, 6-37 E), thinned to about 1 km and rounded to 0.01 degree in `web/land.json` (112 KB).
+
 Positions come from ship transponders (AIS). Ships can switch them off, and the feed only covers the Baltic around Finland.
 
 ## Roadmap
 
 1. Phase 1: pass prediction and report (done)
-2. Phase 2: check each pass against the catalogues and link the free picture (now)
-3. Phase 3: ship history, so past passes use where the ship really was
-4. Phase 4: offline map of strips and ships, plus optional adsb.lol aircraft snapshots
+2. Phase 2: check each pass against the catalogues and link the free picture (done)
+3. Phase 3: offline map of ships, strips and real picture outlines, with a demo on GitHub Pages (now)
+4. Phase 4: ship history, so past passes use where the ship really was, plus optional adsb.lol aircraft snapshots
 
 ## License
 

@@ -60,3 +60,17 @@ def sun_elevation(lat, lon, when):
     hour_angle = gmst(when) + radians(lon) - ra
     la = radians(lat)
     return degrees(asin(sin(la) * sin(dec) + cos(la) * cos(dec) * cos(hour_angle)))
+
+
+def bearing(lat1, lon1, lat2, lon2):
+    """Compass direction in degrees from point 1 toward point 2 (0 = north, 90 = east)."""
+    la1, la2, dlon = radians(lat1), radians(lat2), radians(lon2 - lon1)
+    return degrees(atan2(sin(dlon) * cos(la2), cos(la1) * sin(la2) - sin(la1) * cos(la2) * cos(dlon))) % 360
+
+
+def destination(lat, lon, bearing_deg, km):
+    """The point `km` along the ground from (lat, lon) heading `bearing_deg`; negative km goes the other way."""
+    la, d, b = radians(lat), km / EARTH_KM, radians(bearing_deg)
+    la2 = asin(sin(la) * cos(d) + cos(la) * sin(d) * cos(b))
+    lon2 = radians(lon) + atan2(sin(b) * sin(d) * cos(la), cos(d) - sin(la) * sin(la2))
+    return degrees(la2), (degrees(lon2) + 540) % 360 - 180

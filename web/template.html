@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrbitalShadow: which free satellite pictures caught which Baltic ships</title>
+<style>
+:root {
+  color-scheme: dark;
+  /* same data-terminal style as Ionosphere-X: dark cards, colour only on data, 1px accent on selection */
+  --ground: #171719; --surface: #131217; --raised: #212023; --border: #222224; --control: #3a3a3e;
+  --text: #ffffff; --muted: #8a8c92; --accent: #4a8ad6; --warning: #d9a441;
+  --radar: #e0884a; --optical: #5cc3d6; --imaged: #4cc38a; --missed: #e5566f;
+  --sea: #101014; --land: #28272c; --coast: #4a4950; --grid: rgba(255, 255, 255, 0.06);
+  --shadow: 0 12px 28px rgba(0, 0, 0, 0.2);
+  --radius-card: 6px; --radius-control: 999px; --gap: 24px; --pad: 32px; --control-height: 34px;
+  /* the page must open offline, so no web font */
+  --font: "Public Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { background: var(--ground); }
+body { margin: 0; font: 13px/1.5 var(--font); color: var(--text); background: var(--ground); }
+.num { font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; cursor: pointer; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap;
+  min-height: 48px; padding: 8px var(--pad); border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 10px; }
+.mark .earth { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.mark .orbit { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.brand .name { font-weight: 600; font-size: 14px; }
+.brand .scope, .stamp { color: var(--muted); margin: 0; }
+
+main { padding: 28px var(--pad) 32px; max-width: 1680px; margin: 0 auto; display: grid; gap: var(--gap); }
+h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; margin: 0; }
+.finding { font-size: 15px; margin: 6px 0 0; max-width: 80ch; }
+.notice { display: inline-block; margin: 10px 0 0; padding: 4px 10px; border-radius: var(--radius-card);
+  background: #2a2416; color: var(--warning); font-size: 12px; }
+
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--surface);
+  border-radius: var(--radius-card); box-shadow: var(--shadow); margin: 0; }
+.kpi { padding: 14px 20px; display: grid; gap: 2px; min-width: 0; margin: 0; }
+.kpi + .kpi { border-left: 1px solid var(--border); }
+.kpi dt { color: var(--muted); font-size: 12px; }
+.kpi dd { margin: 0; font-size: 20px; font-weight: 500; line-height: 1.3; }
+.kpi .sub { color: var(--muted); font-size: 12px; font-weight: 400; display: block; }
+
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--gap); align-items: start; }
+.side { display: grid; gap: var(--gap); align-content: start; min-width: 0; }
+.card { background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow); padding: 20px; min-width: 0; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.card h2 { font-size: 16px; font-weight: 600; margin: 0; }
+
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
+.tab { position: relative; background: none; border: 0; padding: 0 10px; min-height: var(--control-height); color: var(--muted); white-space: nowrap; }
+.tab:hover, .tab[aria-pressed="true"] { color: var(--text); }
+.tab::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 1px; background: var(--accent);
+  transform: scaleX(0); transition: transform 0.18s ease-out; }
+.tab[aria-pressed="true"]::after { transform: scaleX(1); }
+.pill { min-height: var(--control-height); min-width: var(--control-height); padding: 0 12px; border-radius: var(--radius-control);
+  background: none; border: 1px solid var(--control); }
+.zoom { display: flex; gap: 6px; }
+
+.map-wrap { position: relative; height: min(74vh, 780px); min-height: 360px; border-radius: var(--radius-card);
+  overflow: hidden; background: var(--sea); touch-action: none; }
+#map { width: 100%; height: 100%; display: block; cursor: grab; }
+#map.dragging { cursor: grabbing; }
+.land { fill: var(--land); stroke: var(--coast); stroke-width: 0.6; vector-effect: non-scaling-stroke; }
+.gridline { stroke: var(--grid); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.gridlabel { fill: var(--muted); font-size: 11px; }
+.strip { stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; fill-opacity: 0.05; stroke-opacity: 0.35; }
+.strip.radar { fill: var(--radar); stroke: var(--radar); }
+.strip.optical { fill: var(--optical); stroke: var(--optical); }
+.strip.past { stroke-dasharray: 4 4; }
+.strip.on { fill-opacity: 0.16; stroke-opacity: 1; stroke-width: 1.5; }
+.strip.overhead { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { fill-opacity: 0.3; } }
+.pic { fill: var(--imaged); fill-opacity: 0.03; stroke: var(--imaged); stroke-opacity: 0.35; stroke-width: 1;
+  vector-effect: non-scaling-stroke; pointer-events: none; }
+.pic.empty { fill: var(--muted); stroke: var(--muted); }
+.pic.on { fill-opacity: 0.18; stroke-opacity: 1; stroke-width: 1.5; }
+.ship { fill: var(--muted); stroke: var(--sea); stroke-width: 0.5; vector-effect: non-scaling-stroke; }
+.ship.in-strip { fill: #cfd2d8; }
+.ship.in-pic { fill: var(--imaged); }
+.ship.dim { fill-opacity: 0.18; }
+.ship.picked { stroke: var(--text); stroke-width: 2; }
+.tip { position: absolute; pointer-events: none; background: var(--raised); border: 1px solid var(--control);
+  border-radius: var(--radius-card); padding: 6px 10px; font-size: 12px; white-space: nowrap; box-shadow: var(--shadow); }
+.scale { position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 11px; pointer-events: none; }
+.scale i { display: block; height: 4px; border: 1px solid var(--muted); border-top: 0; margin-top: 2px; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; list-style: none; padding: 0; margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 10px; border-radius: 2px; flex: none; }
+.sw.dot { width: 9px; height: 9px; border-radius: 50%; }
+
+.passes { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; }
+.passes li + li { border-top: 1px solid var(--border); }
+.pass { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; width: 100%;
+  text-align: left; background: none; border: 0; padding: 9px 6px; border-radius: 4px; }
+.pass:hover { background: var(--raised); }
+.pass[aria-pressed="true"] { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+.pass .kind { width: 8px; height: 8px; border-radius: 50%; grid-row: span 2; }
+.pass .sat { font-weight: 500; }
+.pass .meta { color: var(--muted); font-size: 12px; grid-column: 2; }
+.badge { font-size: 11px; padding: 1px 8px; border-radius: var(--radius-control); border: 1px solid currentColor; white-space: nowrap; grid-row: span 2; }
+.badge.imaged { color: var(--imaged); } .badge.missed { color: var(--missed); } .badge.none { color: var(--muted); }
+.badge.pending { color: var(--warning); } .badge.next { color: var(--accent); } .badge.overhead { color: var(--warning); }
+.empty-list { color: var(--muted); margin: 0; }
+
+#detail h3 { font-size: 15px; margin: 0 0 4px; }
+#detail p { margin: 0 0 8px; }
+#detail .muted, .muted { color: var(--muted); }
+#detail dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 8px 0 12px; }
+#detail dt { color: var(--muted); } #detail dd { margin: 0; }
+#detail figure { margin: 0 0 10px; }
+#detail img { display: block; max-width: 100%; height: auto; border-radius: 4px; background: var(--raised); }
+#detail figcaption { color: var(--muted); font-size: 12px; margin-top: 4px; }
+#detail ul { margin: 0; padding-left: 18px; }
+.links { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 8px; }
+
+footer { color: var(--muted); font-size: 12px; max-width: 110ch; }
+footer p { margin: 0 0 6px; }
+
+@media (max-width: 1100px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) {
+  :root { --pad: 16px; --gap: 16px; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi:nth-child(3) { border-left: 0; }
+  .kpi:nth-child(n + 3) { border-top: 1px solid var(--border); }
+  h1 { font-size: 21px; }
+  .map-wrap { height: 62vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .strip.overhead { animation: none; }
+  .tab::after { transition: none; }
+  button:active { transform: none; }
+}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <svg class="mark" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+      <circle class="earth" cx="11" cy="11" r="6"/><ellipse class="orbit" cx="11" cy="11" rx="10" ry="3.6" transform="rotate(-28 11 11)"/>
+    </svg>
+    <span class="name">OrbitalShadow</span><span class="scope">Baltic Sea</span>
+  </div>
+  <p class="stamp num" id="stamp"></p>
+</header>
+<main>
+  <section aria-labelledby="title">
+    <h1 id="title">Which free satellite pictures caught which ships</h1>
+    <p class="finding" id="finding"></p>
+    <p class="notice" id="notice" hidden></p>
+  </section>
+
+  <dl class="kpis" aria-label="Summary">
+    <div class="kpi"><dt>Ships in the feed</dt><dd class="num" id="k-ships"></dd></div>
+    <div class="kpi"><dt>Inside a real picture</dt><dd class="num" id="k-pic"></dd></div>
+    <div class="kpi"><dt>Passes with a picture</dt><dd class="num" id="k-passes"></dd></div>
+    <div class="kpi"><dt>Next pass</dt><dd class="num" id="k-next"></dd></div>
+  </dl>
+
+  <div class="grid">
+    <section class="card" aria-labelledby="map-h">
+      <div class="card-head">
+        <h2 id="map-h">Map</h2>
+        <div class="tabs" role="group" aria-label="Time shown">
+          <button class="tab" type="button" data-view="past" aria-pressed="true">Last <span id="past-h"></span> h: real pictures</button>
+          <button class="tab" type="button" data-view="next" aria-pressed="false">Next <span id="next-h"></span> h: strips</button>
+        </div>
+        <div class="zoom">
+          <button class="pill" type="button" id="zin" aria-label="Zoom in">+</button>
+          <button class="pill" type="button" id="zout" aria-label="Zoom out">&minus;</button>
+          <button class="pill" type="button" id="zfit">Fit ships</button>
+        </div>
+      </div>
+      <div class="map-wrap" id="wrap" tabindex="0" aria-describedby="map-help">
+        <svg id="map" role="img" aria-labelledby="map-label" preserveAspectRatio="xMidYMid meet">
+          <title id="map-label">Map of the Baltic Sea with ships, satellite picture strips and real picture outlines</title>
+          <g id="g-land"></g><g id="g-grid"></g><g id="g-strips"></g><g id="g-pics"></g><g id="g-ships"></g>
+        </svg>
+        <div class="tip num" id="tip" hidden></div>
+        <div class="scale num" id="scale" aria-hidden="true"></div>
+      </div>
+      <p class="sr" id="map-help">Drag or use the arrow keys to move, the mouse wheel or plus and minus to zoom. Pick a pass from the list to show it.</p>
+      <ul class="legend" id="legend"></ul>
+    </section>
+
+    <aside class="side">
+      <section class="card" aria-labelledby="detail-h" aria-live="polite">
+        <div class="card-head"><h2 id="detail-h">Details</h2><button class="pill" type="button" id="clear" hidden>Clear</button></div>
+        <div id="detail"><p class="muted">Pick a pass from the list, or click a ship on the map.</p></div>
+      </section>
+      <section class="card" aria-labelledby="list-h">
+        <div class="card-head"><h2 id="list-h">Passes</h2><span class="muted num" id="list-count"></span></div>
+        <ol class="passes" id="list"></ol>
+      </section>
+    </aside>
+  </div>
+
+  <footer>
+    <p>Strips are where each satellite <em>can</em> look; green outlines are pictures ESA really took (from the Copernicus catalogue), and a ship counts only if it sits inside one.
+       Ship positions are from when the map was built, so past passes assume each ship stayed put: reliable for anchored ships, rough for moving ones.</p>
+    <p>Data: ship positions <a href="https://www.digitraffic.fi/en/" rel="noopener">Digitraffic</a> &copy; Fintraffic, CC BY 4.0;
+       contains modified Copernicus Sentinel data (ESA); Landsat courtesy of USGS; orbits from CelesTrak; coastline from Natural Earth (public domain).
+       Made with <a href="https://github.com/DaltonCarde/orbital-shadow" rel="noopener">OrbitalShadow</a>.</p>
+  </footer>
+</main>
+
+<script>
+"use strict";
+const DATA = /*DATA*/null;
+const LAND = /*LAND*/null;  // [[lon, lat], ...] rings
+const NS = "http://www.w3.org/2000/svg";
+const S = 100;  // map units per degree
+const $ = (id) => document.getElementById(id);
+const svg = $("map"), wrap = $("wrap"), tip = $("tip");
+const midLat = (DATA.box[0] + DATA.box[1]) / 2;
+const K = Math.cos(midLat * Math.PI / 180);  // squeeze longitude so the Baltic isn't stretched sideways
+const proj = (lat, lon) => [lon * K * S, -lat * S];
+const STATUS = { imaged: "imaged", missed: "ships outside picture", none: "no picture", pending: "not published yet",
+                 next: "upcoming", overhead: "overhead now" };
+const STATUS_LONG = {
+  imaged: "ESA took a picture on this pass, and the ships counted below sit inside it.",
+  missed: "ESA took a picture on this pass, but none of these ships sit inside its outline.",
+  none: "ESA did not switch the sensor on for this pass: no picture exists.",
+  pending: "Too recent: the picture may exist but is not in the catalogue yet.",
+  next: "A future pass: the strip shows where it can look. Whether ESA switches the sensor on is not known yet.",
+  overhead: "Overhead about now.",
+};
+let view = "past", picked = null, pickedShip = null;
+
+function el(tag, attrs = {}, parent = null, text = null) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== null) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+function h(tag, attrs = {}, parent = null, text = null) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== null) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+const ships = (n) => `${n} ship${n === 1 ? "" : "s"}`;
+function safeUrl(url) { return typeof url === "string" && url.startsWith("https://") ? url : null; }
+function ringPath(points, latFirst) {
+  return points.map((p, i) => {
+    const [x, y] = latFirst ? proj(p[0], p[1]) : proj(p[1], p[0]);
+    return `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+  }).join("") + "Z";
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function when(iso) {
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+function ago(iso) {
+  const min = Math.round((new Date(iso) - new Date(DATA.now)) / 60000);
+  const abs = Math.abs(min), text = abs < 90 ? `${abs} min` : `${Math.round(abs / 60)} h`;
+  return min < 0 ? `${text} before build` : `in ${text}`;
+}
+
+// ---- static layers: land, grid ----
+const landPath = LAND.map((r) => ringPath(r, false)).join("");
+el("path", { d: landPath, class: "land" }, $("g-land"));
+for (let lat = 50; lat <= 70; lat += 2) {
+  const [x0, y] = proj(lat, 0), [x1] = proj(lat, 40);
+  el("line", { x1: x0, y1: y, x2: x1, y2: y, class: "gridline" }, $("g-grid"));
+}
+for (let lon = 0; lon <= 40; lon += 4) {
+  const [x, y0] = proj(50, lon), [, y1] = proj(70, lon);
+  el("line", { x1: x, y1: y0, x2: x, y2: y1, class: "gridline" }, $("g-grid"));
+}
+
+// ---- passes, pictures, ships ----
+const passes = DATA.passes.map((p, i) => ({ ...p, i }));
+const stripNodes = passes.map((p) => el("path", {
+  d: ringPath(p.strip, true),
+  class: `strip ${p.kind} ${p.when}${p.status === "overhead" ? " overhead" : ""}`,
+}, $("g-strips")));
+const picNodes = passes.map((p) => (p.pictures || []).map((pic) => el("path", {
+  d: ringPath(pic.outline, true), class: `pic${pic.ships ? "" : " empty"}`,
+}, $("g-pics"))));
+const shipNodes = DATA.ships.map((s, i) => {
+  const [x, y] = proj(s[1], s[2]);
+  return el("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: 3, class: "ship", "data-i": i }, $("g-ships"));
+});
+
+function render() {
+  const sel = picked === null ? null : passes[picked];
+  passes.forEach((p, i) => {
+    const show = p.when === view;
+    // past view: the real outlines tell the story, so a past strip appears only for the picked pass
+    stripNodes[i].style.display = show && (i === picked || (sel === null && view === "next")) ? "" : "none";
+    stripNodes[i].classList.toggle("on", i === picked);
+    picNodes[i].forEach((node) => {
+      node.style.display = view === "past" && show && (sel === null || i === picked) ? "" : "none";
+      node.classList.toggle("on", i === picked);
+    });
+  });
+  DATA.ships.forEach((s, i) => {
+    const [, , , , inPic, inStrip] = s;
+    const viewStrips = inStrip.filter((n) => passes[n].when === view);
+    let cls = "ship";
+    if (sel) {
+      if (sel.when === "past" && inPic.includes(picked)) cls += " in-pic";
+      else if (inStrip.includes(picked)) cls += " in-strip";
+      else cls += " dim";
+    } else if (view === "past" && inPic.length) cls += " in-pic";
+    else if (viewStrips.length) cls += " in-strip";
+    if (i === pickedShip) cls += " picked";
+    shipNodes[i].setAttribute("class", cls);
+  });
+  renderList();
+  renderLegend();
+  $("clear").hidden = picked === null && pickedShip === null;
+}
+
+function renderList() {
+  const list = $("list");
+  list.replaceChildren();
+  const shown = passes.filter((p) => p.when === view);
+  if (view === "past") shown.reverse();  // newest first
+  $("list-count").textContent = `${shown.length} passes`;
+  if (!shown.length) h("li", {}, list).appendChild(h("p", { class: "empty-list" }, null, "No passes cover these ships in this window."));
+  for (const p of shown) {
+    const li = h("li", {}, list);
+    const b = h("button", { type: "button", class: "pass", "aria-pressed": String(p.i === picked) }, li);
+    const dot = h("span", { class: "kind", "aria-hidden": "true" }, b);
+    dot.style.background = `var(--${p.kind})`;
+    h("span", { class: "sat" }, b, p.sat);
+    h("span", { class: `badge ${p.status}` }, b, STATUS[p.status]);
+    const counts = p.when === "past" && (p.status === "imaged" || p.status === "missed")
+      ? `${p.in_picture} of ${ships(p.in_strip)} in picture` : `${ships(p.in_strip)} in strip`;
+    h("span", { class: "meta num" }, b, `${when(p.t)} UTC · ${p.mode && p.mode !== "-" ? p.mode + " · " : ""}${counts}`);
+    b.addEventListener("click", () => pickPass(p.i === picked ? null : p.i));
+  }
+}
+
+function renderLegend() {
+  const items = view === "past"
+    ? [["dot", "var(--imaged)", "Ship inside a real picture"], ["dot", "#cfd2d8", "Ship in a strip, not in a picture"],
+       ["dot", "var(--muted)", "Ship not covered"], ["box", "var(--imaged)", "Real picture outline"],
+       ["box", "var(--radar)", "Radar strip (dashed: past)"], ["box", "var(--optical)", "Camera strip"]]
+    : [["dot", "#cfd2d8", "Ship in an upcoming strip"], ["dot", "var(--muted)", "Ship not covered"],
+       ["box", "var(--radar)", "Radar strip (Sentinel-1)"], ["box", "var(--optical)", "Camera strip (Sentinel-2, Landsat)"]];
+  const legend = $("legend");
+  legend.replaceChildren();
+  for (const [shape, colour, label] of items) {
+    const li = h("li", {}, legend);
+    const sw = h("span", { class: `sw${shape === "dot" ? " dot" : ""}`, "aria-hidden": "true" }, li);
+    sw.style.background = colour;
+    h("span", {}, li, label);
+  }
+}
+
+function linkRow(parent, pic) {
+  const row = h("p", { class: "links" }, parent);
+  const ql = safeUrl(pic.quicklook), link = safeUrl(pic.link);
+  if (ql) h("a", { href: ql, target: "_blank", rel: "noopener" }, row, "Quicklook");
+  if (link) h("a", { href: link, target: "_blank", rel: "noopener" }, row,
+    link.includes("usgs.gov") ? "USGS record" : "Open in Copernicus Browser");
+}
+
+function pickPass(i) {
+  picked = i; pickedShip = null;
+  const box = $("detail");
+  box.replaceChildren();
+  if (i === null) { box.appendChild(h("p", { class: "muted" }, null, "Pick a pass from the list, or click a ship on the map.")); render(); return; }
+  const p = passes[i];
+  h("h3", {}, box, `${p.sat} · ${when(p.t)} UTC`);
+  h("p", { class: "muted" }, box, `${p.kind === "radar" ? "Radar" : "Camera"} pass, ${ago(p.t)}.`);
+  h("p", {}, box, STATUS_LONG[p.status]);
+  const dl = h("dl", { class: "num" }, box);
+  const row = (k, v) => { h("dt", {}, dl, k); h("dd", {}, dl, v); };
+  row("Ships in strip", String(p.in_strip));
+  if (p.when === "past") row("Inside a picture", p.status === "imaged" || p.status === "missed" ? String(p.in_picture) : "-");
+  if (p.mode && p.mode !== "-") row("Radar mode", p.mode === "IW" ? "IW (250 km wide)" : p.mode === "EW" ? "EW (400 km wide, sea ice)" : p.mode);
+  if (p.dark) row("Too dark", `${ships(p.dark)} (camera needs sun)`);
+  const pics = (p.pictures || []).slice().sort((a, b) => b.ships - a.ships);
+  if (pics.length) {
+    const best = pics[0];
+    if (safeUrl(best.quicklook)) {
+      const fig = h("figure", {}, box);
+      const img = h("img", { src: best.quicklook, alt: `Quicklook of ${best.name}`, loading: "lazy", width: "343", height: "343" }, fig);
+      img.addEventListener("error", () => { img.remove(); cap.textContent = "Quicklook needs an internet connection: use the link below."; });
+      const cap = h("figcaption", {}, fig, `${best.name.replace(/\.SAFE$/, "")}: ${ships(best.ships)} inside. Quicklooks are rough previews, not map-aligned.`);
+    }
+    linkRow(box, best);
+    if (pics.length > 1) h("p", { class: "muted" }, box, `${pics.length} picture pieces on this pass (outlined on the map).`);
+  }
+  zoomTo(p.when === "past" && pics.length ? pics.flatMap((x) => x.outline)
+    : DATA.ships.filter((s) => s[5].includes(i)).map((s) => [s[1], s[2]]));
+  render();
+}
+
+function pickShip(i) {
+  picked = null; pickedShip = i;
+  const s = DATA.ships[i], box = $("detail");
+  box.replaceChildren();
+  h("h3", {}, box, `Ship ${s[0]}`);
+  h("p", { class: "muted num" }, box, `${s[1].toFixed(3)}, ${s[2].toFixed(3)} · speed ${s[3] === null ? "unknown" : s[3] + " kn"}`);
+  if (s[3] !== null && s[3] > 1) h("p", {}, box, "This ship is moving, so past passes use a rough position.");
+  const pics = s[4].map((n) => passes[n]);
+  h("p", {}, box, pics.length ? `Inside ${pics.length} real picture${pics.length > 1 ? "s" : ""} in the last ${DATA.past_hours} h:`
+    : `Not inside any real picture in the last ${DATA.past_hours} h.`);
+  for (const p of pics) {
+    h("p", { class: "num" }, box, `${p.sat} · ${when(p.t)} UTC${p.mode && p.mode !== "-" ? " · " + p.mode : ""}`);
+    const holder = (p.pictures || []).filter((x) => x.ships).sort((a, b) => b.ships - a.ships)[0];
+    if (holder) linkRow(box, holder);
+  }
+  const next = s[5].map((n) => passes[n]).filter((p) => p.when === "next");
+  if (next.length) h("p", { class: "muted num" }, box, `Next strip over it: ${next[0].sat}, ${when(next[0].t)} UTC.`);
+  render();
+}
+
+// ---- view box: pan and zoom ----
+let vb = { x: 0, y: 0, w: 1, h: 1 };
+function applyView() {
+  svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  const px = Math.max(vb.w / svg.clientWidth, vb.h / svg.clientHeight) || 1;  // map units per screen pixel
+  const r = (3 * px).toFixed(2);
+  for (const n of shipNodes) n.setAttribute("r", r);
+  // scale bar: the round distance closest to 100 px
+  const kmPerPx = px / S * 111.32;  // one map unit across is 1/S degree of latitude-length
+  const nice = [10, 20, 50, 100, 200, 500].find((d) => d / kmPerPx >= 70) || 500;
+  $("scale").replaceChildren(document.createTextNode(`${nice} km`), h("i"));
+  $("scale").lastChild.style.width = `${Math.round(nice / kmPerPx)}px`;
+}
+function zoomTo(points, pad = 0.15) {
+  if (!points.length) return;
+  const xy = points.map(([lat, lon]) => proj(lat, lon));
+  const xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const w = Math.max(x1 - x0, 60), hh = Math.max(y1 - y0, 60);
+  vb = { x: x0 - w * pad, y: y0 - hh * pad, w: w * (1 + 2 * pad), h: hh * (1 + 2 * pad) };
+  applyView();
+}
+function fitShips() { zoomTo(DATA.ships.map((s) => [s[1], s[2]]), 0.05); }
+function zoom(factor, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2) {
+  vb = { x: cx - (cx - vb.x) * factor, y: cy - (cy - vb.y) * factor, w: vb.w * factor, h: vb.h * factor };
+  applyView();
+}
+function toMap(evt) {
+  const pt = new DOMPoint(evt.clientX, evt.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  return [pt.x, pt.y];
+}
+svg.addEventListener("wheel", (e) => { e.preventDefault(); const [x, y] = toMap(e); zoom(e.deltaY > 0 ? 1.2 : 1 / 1.2, x, y); }, { passive: false });
+let drag = null;
+svg.addEventListener("pointerdown", (e) => {
+  drag = { sx: e.clientX, sy: e.clientY, vb: { ...vb }, moved: false, id: e.pointerId };
+});
+svg.addEventListener("pointermove", (e) => {
+  if (drag) {
+    const ctm = svg.getScreenCTM();
+    const dx = (e.clientX - drag.sx) / ctm.a, dy = (e.clientY - drag.sy) / ctm.d;
+    if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 3) {
+      if (!drag.moved) { svg.setPointerCapture(drag.id); svg.classList.add("dragging"); }
+      drag.moved = true; tip.hidden = true;
+    }
+    if (drag.moved) { vb = { ...vb, x: drag.vb.x - dx, y: drag.vb.y - dy }; applyView(); }
+    return;
+  }
+  const i = e.target.dataset ? e.target.dataset.i : undefined;
+  if (i === undefined) { tip.hidden = true; return; }
+  const s = DATA.ships[+i];
+  tip.textContent = `Ship ${s[0]} · ${s[3] === null ? "speed unknown" : s[3] + " kn"} · ${s[4].length} picture${s[4].length === 1 ? "" : "s"}`;
+  const box = wrap.getBoundingClientRect();
+  tip.style.left = `${Math.min(e.clientX - box.left + 12, box.width - 220)}px`;
+  tip.style.top = `${e.clientY - box.top + 12}px`;
+  tip.hidden = false;
+});
+svg.addEventListener("pointerup", (e) => {
+  const wasDrag = drag && drag.moved;
+  drag = null; svg.classList.remove("dragging");
+  if (!wasDrag && e.target.dataset && e.target.dataset.i !== undefined) pickShip(+e.target.dataset.i);
+});
+svg.addEventListener("pointerleave", () => { tip.hidden = true; });
+wrap.addEventListener("keydown", (e) => {
+  const step = vb.w * 0.1;
+  const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+  if (moves[e.key]) { vb.x += moves[e.key][0]; vb.y += moves[e.key][1]; applyView(); e.preventDefault(); }
+  else if (e.key === "+" || e.key === "=") zoom(1 / 1.3);
+  else if (e.key === "-") zoom(1.3);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { pickPass(null); } });
+$("zin").addEventListener("click", () => zoom(1 / 1.3));
+$("zout").addEventListener("click", () => zoom(1.3));
+$("zfit").addEventListener("click", fitShips);
+$("clear").addEventListener("click", () => pickPass(null));
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
+  view = b.dataset.view;
+  document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-pressed", String(t === b)));
+  pickPass(null);
+}));
+window.addEventListener("resize", applyView);
+
+// ---- header, summary, finding ----
+const past = passes.filter((p) => p.when === "past"), next = passes.filter((p) => p.when === "next");
+const inPic = DATA.ships.filter((s) => s[4].length).length;
+const imaged = past.filter((p) => p.status === "imaged").length;
+$("stamp").textContent = `Built ${DATA.built} · ${DATA.ships.length} ships`;
+$("past-h").textContent = DATA.past_hours; $("next-h").textContent = DATA.next_hours;
+$("k-ships").textContent = DATA.ships.length;
+$("k-pic").replaceChildren(document.createTextNode(`${inPic}`), h("span", { class: "sub" }, null, `in the last ${DATA.past_hours} h`));
+$("k-passes").replaceChildren(document.createTextNode(`${imaged} of ${past.length}`),
+  h("span", { class: "sub" }, null, `${past.filter((p) => p.status === "pending").length} not published yet`));
+if (next.length) {
+  $("k-next").replaceChildren(document.createTextNode(`${when(next[0].t)} UTC`), h("span", { class: "sub" }, null, `${next[0].sat}, ${ships(next[0].in_strip)}`));
+} else $("k-next").textContent = "none in window";
+$("finding").textContent = `In the last ${DATA.past_hours} h, ${inPic} of ${DATA.ships.length} ships sat inside a real `
+  + `satellite picture, on ${imaged} of ${past.length} passes. ` + (next.length
+  ? `Next: ${next[0].sat} at ${when(next[0].t)} UTC over ${ships(next[0].in_strip)}.` : "");
+if (DATA.notice) { $("notice").textContent = DATA.notice; $("notice").hidden = false; }
+else if (Date.now() - new Date(DATA.now) > 2 * 3600 * 1000) {
+  $("notice").textContent = `Built ${DATA.built}: ships and upcoming passes are out of date. Rebuild with python -m orbital_shadow.webmap`;
+  $("notice").hidden = false;
+}
+
+fitShips();
+render();
+</script>
+</body>
+</html>

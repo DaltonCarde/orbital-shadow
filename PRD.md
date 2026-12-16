@@ -66,6 +66,12 @@ orbital_shadow/
   catalogue.py   pure: catalogue files -> pictures, pass matching, point-in-polygon
   report.py      command line (--past checks the catalogues)
   validate.py    scores predictions against real pictures at Helsinki and Bornholm
+  webmap.py      packs ships, strips and picture outlines into one offline page
+web/
+  template.html  the map page (no outside scripts, fonts or tiles)
+  land.json      Natural Earth 1:10m land cut to the Baltic
+  demo_snapshot.json  saved inputs for the demo map (ship numbers replaced)
+.github/workflows/pages.yml  builds the demo offline and publishes it to GitHub Pages
 tests/           offline tests (no network)
 tests/samples/  small real catalogue answers for the offline tests
 data/            orbit and catalogue caches, previews, later history (git-ignored)
@@ -75,12 +81,13 @@ data/            orbit and catalogue caches, previews, later history (git-ignore
 1. **Pass prediction + report** (done)
 2. **Catalogue check** (done): `report --past`, ship-in-outline check, quicklooks, `validate`
    - *2b (optional):* ESA's Sentinel-1 acquisition plans, about 12 days ahead, to turn "next pass" into "next confirmed picture"
-3. **Ship history:** save positions so past passes use where the ship really was, not where it is now
-4. **Map + aircraft:** offline HTML map of strips and ships; optional adsb.lol snapshot on demand
+3. **Offline map** (done): `webmap` writes `data/map.html` with ships, the last 48 h of real picture outlines (ship-in-outline colouring) and the next 24 h of strips; `--demo` builds the same page from a saved snapshot for GitHub Pages
+4. **Ship history + aircraft:** save positions so past passes use where the ship really was; optional adsb.lol snapshot on demand
 
 ## Risks
 - Predicted ≠ imaged: ESA's acquisition plans skip passes. Phase 2 shows this for past passes; future passes still show "could image".
-- Past ship positions: `--past --mmsi` uses where the ship is now (Phase 3 fixes this).
+- Past ship positions: `--past --mmsi` and the map use where each ship is now (Phase 4 fixes this).
+- Catalogue outages: if Copernicus can't be reached, `--past` and the live map stop with an error (seen once on 2026-12-16 for about 20 minutes). The demo map is unaffected.
 - Moving ships: future passes assume a ship stays put, which is fine for anchored ships but rough for ones under way.
 - Coverage: Digitraffic covers the Baltic around Finland only, and ships can turn AIS off.
 - Orbit age: predictions further out than about 3 days get less accurate, so `--hours` is capped at 72.

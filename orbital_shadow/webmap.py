@@ -1,0 +1,183 @@
+"""Phase 3: build one offline HTML map of ships, picture strips and the outlines of real pictures.
+
+    python -m orbital_shadow.webmap              data/map.html from live data (ships now, last 48 h, next 24 h)
+    python -m orbital_shadow.webmap --demo       data/demo_map.html from the saved snapshot (no internet)
+    python -m orbital_shadow.webmap --snapshot   maintainers: refresh web/demo_snapshot.json from live data
+
+The page itself needs no server, map tiles or outside scripts. Only the quicklook pictures and the
+Copernicus Browser links reach the internet, and only when you open them.
+"""
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from orbital_shadow import catalogue, fetch, geo, passes, report
+from orbital_shadow.satellites import SATELLITES
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+MAP_FILE, DEMO_FILE, SNAPSHOT_FILE = "map.html", "demo_map.html", "demo_snapshot.json"
+PAST_HOURS, NEXT_HOURS = 48, 24
+STRIP_HALF_S, STRIP_STEP_S = 360, 20  # draw each strip 6 min either side of the pass: ~2600 km, past the map's edges
+SHOWN_KINDS = ("GRD", "L1C", "L2")  # one file per picture piece is enough to draw; the others share its outline
+DEMO_NOTICE = ("Demo: a saved snapshot from {when} UTC. Real ship positions (Digitraffic, CC BY 4.0) with "
+               "made-up ship numbers, real orbits, and real ESA pictures.")
+
+
+def strip(sat, subpoint, middle):
+    """Ground outline of a pass's picture strip as [[lat, lon], ...]: one edge forward, the other back."""
+    track = [subpoint(middle + timedelta(seconds=s)) for s in range(-STRIP_HALF_S, STRIP_HALF_S + 1, STRIP_STEP_S)]
+    near = -sat.far_km if sat.side == "both" else sat.near_km  # radar strips sit to the right of the path
+    edge_a, edge_b = [], []
+    for i, (lat, lon) in enumerate(track):
+        before, after = track[max(i - 1, 0)], track[min(i + 1, len(track) - 1)]
+        right = geo.bearing(*before, *after) + 90
+        edge_a.append(geo.destination(lat, lon, right, near))
+        edge_b.append(geo.destination(lat, lon, right, sat.far_km))
+    return [[round(lat, 3), round(lon, 3)] for lat, lon in edge_a + edge_b[::-1]]
+
+
+def outline(footprint):
+    ring = footprint["coordinates"][0] if footprint["type"] == "Polygon" else footprint["coordinates"][0][0]
+    return [[round(p[1], 3), round(p[0], 3)] for p in ring]
+
+
+def pass_entry(p, sat_math, when, result=None, now=None):
+    entry = {"sat": p.satellite, "kind": SATELLITES[p.satellite].kind, "t": f"{p.time:%Y-%m-%dT%H:%M:%SZ}",
+             "when": when, "strip": strip(SATELLITES[p.satellite], sat_math[p.satellite], p.time),
+             "in_strip": len(p.ships), "dark": p.dark}
+    if result is None:
+        entry["status"] = "overhead" if abs((p.time - now).total_seconds()) <= report.NOW_WINDOW_S else "next"
+        return entry
+    holders = {}
+    for x in result.in_picture.values():
+        holders[x.name] = holders.get(x.name, 0) + 1
+    shown, seen = [], set()
+    for x in sorted(result.pictures, key=lambda x: x.start):
+        if (x.kind in SHOWN_KINDS or x.name in holders) and x.name not in seen:
+            seen.add(x.name)
+            shown.append({"name": x.name, "t": f"{x.start:%Y-%m-%dT%H:%M:%SZ}", "outline": outline(x.footprint),
+                          "quicklook": x.quicklook, "link": x.link, "ships": holders.get(x.name, 0)})
+    return {**entry, "status": result.status, "mode": catalogue.modes(result),
+            "in_picture": len(result.in_picture), "pictures": shown}
+
+
+def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None):
+    """Everything the page draws, as plain lists and dicts. `ids` replaces MMSIs (the demo uses made-up ones)."""
+    sat_math = {name: passes.subpoint_of(s) for name, s in passes.load(orbit_records, SATELLITES).items()}
+    past = report.past_checks(ships, now, PAST_HOURS, orbit_records, catalogue_records)
+    upcoming = [p for p in report.all_passes(ships, now, NEXT_HOURS, orbit_records) if p.ships]
+    entries = [pass_entry(p, sat_math, "past", result) for p, result in past]
+    entries += [pass_entry(p, sat_math, "next", now=now) for p in upcoming]
+    pictured = {}
+    for n, (_, result) in enumerate(past):
+        for mmsi in result.in_picture:
+            pictured.setdefault(mmsi, []).append(n)
+    strip_passes = {}
+    for n, p in enumerate([p for p, _ in past] + upcoming):
+        for s, _, _ in p.ships:
+            strip_passes.setdefault(s["mmsi"], []).append(n)
+    ids = ids or {s["mmsi"]: s["mmsi"] for s in ships}
+    return {
+        "built": f"{now:%Y-%m-%d %H:%M} UTC",
+        "now": f"{now:%Y-%m-%dT%H:%M:%SZ}",
+        "notice": notice,
+        "past_hours": PAST_HOURS,
+        "next_hours": NEXT_HOURS,
+        "box": report.box_around(ships),
+        # [id, lat, lon, speed (null = unknown), passes it was in the picture on, passes whose strip covered it]
+        "ships": [[ids[s["mmsi"]], round(s["lat"], 4), round(s["lon"], 4),
+                   s["sog"] if s["sog"] is not None and s["sog"] < 102.2 else None,  # AIS 102.3 = not available
+                   pictured.get(s["mmsi"], []), strip_passes.get(s["mmsi"], [])] for s in ships],
+        "passes": entries,
+    }
+
+
+def _js(value):
+    """JSON that is safe inside a <script> tag: '</script>' in the data can't end the script early."""
+    return json.dumps(value, separators=(",", ":")).replace("</", "<\\/").replace("<!--", "<\\!--")
+
+
+def render(data, land, template):
+    for marker in ("/*DATA*/null", "/*LAND*/null"):
+        if template.count(marker) != 1:
+            raise ValueError(f"map template must contain {marker} exactly once")
+    return template.replace("/*LAND*/null", _js(land)).replace("/*DATA*/null", _js(data))
+
+
+def trim(record):
+    """Only the catalogue fields the map reads (the full records carry checksums and storage paths)."""
+    if "Name" not in record:
+        return record  # Landsat records are already small
+    return {"Name": record["Name"], "ContentDate": {"Start": record["ContentDate"]["Start"]},
+            "GeoFootprint": record["GeoFootprint"],
+            "Assets": [{"Type": a["Type"], "DownloadLink": a["DownloadLink"]}
+                       for a in record.get("Assets") or [] if a.get("Type") == "QUICKLOOK"]}
+
+
+def snapshot(now):
+    """Live inputs for the demo, trimmed: ship numbers replaced, only drawable catalogue files kept."""
+    ships = fetch.ships()
+    records = [r for r in fetch.orbits() if r.get("OBJECT_NAME") in SATELLITES]
+    found = [p for p in report.all_passes(ships, now - timedelta(hours=PAST_HOURS), PAST_HOURS, records) if p.ships]
+    raw = report.catalogue_records(ships, now, PAST_HOURS, sorted({catalogue.family_of(p.satellite) for p in found}))
+    keep = {}
+    for family, rows in raw.items():
+        names = {x.name for x in catalogue.products(family, rows, SATELLITES) if x.kind in SHOWN_KINDS}
+        keep[family] = [trim(r) for r in rows if (r.get("Name") or r.get("id")) in names]
+    return {"now": f"{now:%Y-%m-%dT%H:%M:%SZ}",
+            "ships": [[n, round(s["lat"], 4), round(s["lon"], 4), s["sog"]] for n, s in enumerate(ships, 1)],
+            "orbits": records, "catalogue": keep}
+
+
+def from_snapshot(snap):
+    now = catalogue.parse_time(snap["now"])
+    ships = [{"mmsi": n, "lat": lat, "lon": lon, "sog": sog, "time": now.timestamp()} for n, lat, lon, sog in snap["ships"]]
+    notice = DEMO_NOTICE.format(when=f"{now:%Y-%m-%d %H:%M}")
+    return build(ships, snap["orbits"], snap["catalogue"], now, notice=notice)
+
+
+def write_map(data_dir=fetch.DATA_DIR, web_dir=WEB_DIR, demo=False):
+    """Build data_dir/map.html (or demo_map.html from the saved snapshot) and return its path."""
+    if demo:
+        data = from_snapshot(json.loads((web_dir / SNAPSHOT_FILE).read_text(encoding="utf-8")))
+    else:
+        now = datetime.now(timezone.utc)
+        ships = fetch.ships()
+        if not ships:
+            raise ValueError("Digitraffic sent no ship positions")
+        data = build(ships, fetch.orbits(), None, now)
+    land = json.loads((web_dir / "land.json").read_text(encoding="utf-8"))
+    html = render(data, land, (web_dir / "template.html").read_text(encoding="utf-8"))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    out = data_dir / (DEMO_FILE if demo else MAP_FILE)
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(html, encoding="utf-8")
+    os.replace(tmp, out)  # swap in whole: a page reloading mid-build never sees half a file
+    return out
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--demo", action="store_true", help="build data/demo_map.html from the saved snapshot")
+    group.add_argument("--snapshot", action="store_true", help="refresh web/demo_snapshot.json from live data")
+    args = parser.parse_args(argv)
+    try:
+        if args.snapshot:
+            path = WEB_DIR / SNAPSHOT_FILE
+            path.write_text(json.dumps(snapshot(datetime.now(timezone.utc)), separators=(",", ":")), encoding="utf-8")
+            print(f"Snapshot written to {path}")
+            return 0
+        path = write_map(demo=args.demo)
+    except (*fetch.NETWORK_ERRORS, ValueError, KeyError, fetch.RateLimited) as err:
+        print(f"Could not build the map: {err}", file=sys.stderr)
+        return 2
+    print(f"Map written to {path}  (open it in a browser; it needs no server)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

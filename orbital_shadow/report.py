@@ -23,8 +23,9 @@ RESULT = {"imaged": "imaged", "missed": "picture taken, ships outside it", "none
 SHIP_RESULT = {**RESULT, "imaged": "in the picture", "missed": "picture taken, ship outside it"}
 
 
-def all_passes(ships, now, hours):
-    records = fetch.orbits()
+def all_passes(ships, now, hours, records=None):
+    """Passes over the ships from just before `now` for `hours`; orbit records are downloaded unless given."""
+    records = fetch.orbits() if records is None else records
     for r in records:
         if r.get("OBJECT_NAME") in SATELLITES:
             epoch = datetime.fromisoformat(r["EPOCH"]).replace(tzinfo=timezone.utc)
@@ -47,16 +48,23 @@ def box_around(ships):
     return math.floor(min(lats)), math.floor(max(lats)) + 1, math.floor(min(lons)), math.floor(max(lons)) + 1
 
 
-def past_checks(ships, now, hours):
-    """Past passes over the ships, each with the catalogue's answer: [(pass, Check)]."""
-    found = [p for p in all_passes(ships, now - timedelta(hours=hours), hours) if p.ships]
+def catalogue_records(ships, now, hours, families):
+    """Raw catalogue answers about the ships' area for the past `hours`: {family: records}."""
     hour = now.replace(minute=0, second=0, microsecond=0)
     start = hour - timedelta(hours=hours + 1)  # whole hours, so the saved answer is reused within the hour
     end = hour + timedelta(hours=1)
-    real = []
-    for family in sorted({catalogue.family_of(p.satellite) for p in found}):
-        records = fetch.catalogue(family, box_around(ships), start, end)
-        real += catalogue.products(family, records, SATELLITES)
+    return {family: fetch.catalogue(family, box_around(ships), start, end) for family in families}
+
+
+def past_checks(ships, now, hours, orbit_records=None, records=None):
+    """Past passes over the ships, each with the catalogue's answer: [(pass, Check)].
+
+    Orbits and catalogue answers ({family: records}) are downloaded unless given (the demo map gives them).
+    """
+    found = [p for p in all_passes(ships, now - timedelta(hours=hours), hours, orbit_records) if p.ships]
+    families = sorted({catalogue.family_of(p.satellite) for p in found})
+    records = catalogue_records(ships, now, hours, families) if records is None else records
+    real = [x for f in families for x in catalogue.products(f, records.get(f, []), SATELLITES)]
     return [(p, catalogue.check(p, real, now)) for p in found]
 
 
