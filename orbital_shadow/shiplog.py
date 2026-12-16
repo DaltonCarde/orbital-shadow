@@ -17,6 +17,8 @@ from pathlib import Path
 LOG_PATH = Path(__file__).resolve().parent.parent / "data" / "ships.jsonl"
 KEEP_S = 14 * 86400
 MAX_SPAN_S = 1800  # interpolate only between fixes at most 30 min apart: further, a ship can turn or stop
+SILENCE_S = 2 * 3600  # an AIS silence: no new position for 2 h or more...
+MAX_HOLE_S = 1500  # ...while we checked the feed at least every 25 min (else it is our gap, not the ship's)
 
 
 def load(path=None):
@@ -89,6 +91,24 @@ def replay(polls):
     """where(ship, when) for catalogue.check: the ship's interpolated position at that moment, or None."""
     known, _ = tracks(polls)
     return lambda ship, when: position_at(known.get(ship["mmsi"]), when.timestamp())
+
+
+def watched(t0, t1, poll_times):
+    """Did we check the feed all the way from t0 to t1, never leaving a hole over MAX_HOLE_S?"""
+    inside = [t for t in poll_times if t0 < t < t1]
+    if not poll_times or poll_times[-1] < t1:
+        return False
+    marks = [t0] + inside + [t1]
+    return all(b - a <= MAX_HOLE_S for a, b in zip(marks, marks[1:]))
+
+
+def silences(track, poll_times):
+    """AIS silences of one ship: [(last fix, next fix or None if still silent)], each 2 h+ while we watched."""
+    out = [(a, b) for a, b in zip(track, track[1:]) if b[0] - a[0] >= SILENCE_S and watched(a[0], b[0], poll_times)]
+    if track and poll_times and poll_times[-1] - track[-1][0] >= SILENCE_S \
+            and watched(track[-1][0], poll_times[-1], poll_times):
+        out.append((track[-1], None))
+    return out
 
 
 def main():

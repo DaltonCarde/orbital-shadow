@@ -65,5 +65,27 @@ class Replay(unittest.TestCase):
         self.assertIsNone(shiplog.position_at(None, 10))
 
 
+class Silence(unittest.TestCase):
+    POLLS = list(range(0, 4 * 3600 + 1, 600))  # we checked every 10 min for 4 hours
+
+    def test_a_long_quiet_spell_while_watched(self):
+        track = [(0, 60.0, 20.0), (3 * 3600, 60.1, 20.1), (4 * 3600, 60.1, 20.1)]
+        self.assertEqual(shiplog.silences(track, self.POLLS), [(track[0], track[1])])
+
+    def test_still_silent_at_the_last_check(self):
+        track = [(600, 60.0, 20.0)]
+        self.assertEqual(shiplog.silences(track, self.POLLS), [(track[0], None)])
+
+    def test_our_own_gap_is_not_the_ships(self):
+        polls = [0, 600, 4 * 3600]  # we stopped checking for over 3 hours
+        track = [(0, 60.0, 20.0), (4 * 3600, 60.1, 20.1)]
+        self.assertEqual(shiplog.silences(track, polls), [])
+        self.assertFalse(shiplog.watched(0, 4 * 3600, polls))
+
+    def test_short_gaps_are_normal(self):
+        track = [(t, 60.0, 20.0) for t in range(0, 4 * 3600 + 1, 3600)]
+        self.assertEqual(shiplog.silences(track, self.POLLS), [])
+
+
 if __name__ == "__main__":
     unittest.main()
