@@ -57,7 +57,7 @@ class Demo(unittest.TestCase):
 
     def test_ships_point_at_the_right_passes(self):
         passes = self.data["passes"]
-        for ship_id, lat, lon, _, in_pic, in_strip, _ in self.data["ships"]:
+        for ship_id, lat, lon, _, in_pic, in_strip, *_ in self.data["ships"]:
             for n in in_pic:
                 self.assertEqual(passes[n]["when"], "past")
                 self.assertTrue(any(catalogue.inside(lat, lon, {"type": "Polygon", "coordinates": [[[x, y] for y, x in

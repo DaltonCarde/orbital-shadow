@@ -73,14 +73,16 @@ The orbits and the picture catalogues are global, so every command takes an area
 | `--region` | Area | Targets |
 |---|---|---|
 | `baltic` (default) | Baltic Sea | live ships from Digitraffic |
-| `tampa-gulf` | Tampa Bay and the eastern Gulf of Mexico | the area's centre point |
-| `english-channel` | English Channel | the area's centre point |
-| `strait-of-hormuz` | Strait of Hormuz | the area's centre point |
-| `panama` | Panama Canal approaches | the area's centre point |
+| `tampa-gulf` | Tampa Bay and the eastern Gulf of Mexico | NOAA buoys and stations (26), plus live aircraft on the map |
+| `english-channel` | English Channel | NOAA buoys and stations (7), plus live aircraft on the map |
+| `strait-of-hormuz` | Strait of Hormuz | the area's centre point, plus live aircraft on the map |
+| `panama` | Panama Canal approaches | the area's centre point, plus live aircraft on the map |
 
 `--lat 27.6 --lon -82.8` looks at a box reaching 150 km each way around that point instead. It must lie within 80 degrees of the equator and away from the date line (longitude 180), where the map can't wrap around.
 
-Only the Baltic has a free ship feed that needs no key. Elsewhere the passes are checked against the area's centre point. The map draws the coastline from Natural Earth's 1:50m world file, cut to about 1500 km around the area.
+Only the Baltic has a free ship feed that needs no key. Elsewhere the passes are checked against NOAA's buoys and weather stations (counts as of 2026-12-16), or the area's centre point where NOAA has none. Buoys don't move, so they are good fixed points: a real picture outline either covers one or it doesn't.
+
+Outside the Baltic, the map also draws live aircraft from adsb.lol (purple rings). They are **never counted**: a plane flies about 15 km a minute, so where it is now says nothing about a picture taken hours ago, or one taken hours from now. They show what is in the air under a strip that is overhead right now. The map draws the coastline from Natural Earth's 1:50m world file, cut to about 1500 km around the area.
 
 ### Looking back: `--past`
 
@@ -144,6 +146,8 @@ Radar satellites look sideways, so a ship right under one is **not** in its pict
 - **Orbits:** [CelesTrak](https://celestrak.org/) general perturbations data. CelesTrak updates every 2 hours and blocks IPs that download more often or keep hitting errors, so orbits are saved in `data/orbits/`. After one failed download the tool leaves CelesTrak alone for 2 hours and uses the saved copy.
 - **Real pictures:** the [Copernicus Data Space](https://dataspace.copernicus.eu/) OData catalogue (Sentinel data is free and open; searching and quicklooks need no account) and [Earth Search](https://earth-search.aws.element84.com/v1) for Landsat (USGS data, public domain). Each run sends one search per satellite family and saves the answer for an hour in `data/catalogue/`, so repeat runs ask nothing.
 
+- **Buoys and stations:** NOAA's [National Data Buoy Center](https://www.ndbc.noaa.gov/) list of active stations (US government data, public domain), saved for a day in `data/targets/`.
+- **Aircraft:** [adsb.lol](https://adsb.lol), community-run, data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Keyless use has a small daily limit per computer (shared with any other tool you run, such as Ionosphere-X), so each map build asks once and the answer is reused for 5 minutes. If adsb.lol says no, the map is built without aircraft.
 - **Coastline:** [Natural Earth](https://www.naturalearthdata.com/) land (public domain). Baltic: 1:10m, cut to 52-68.5 N, 6-37 E, thinned to about 1 km and rounded to 0.01 degree in `web/land.json` (112 KB). Elsewhere: 1:50m, thinned to about 5 km in `web/land_world.json` (296 KB), cut to the area when a map is built.
 
 Positions come from ship transponders (AIS). Ships can switch them off, and the feed only covers the Baltic around Finland.

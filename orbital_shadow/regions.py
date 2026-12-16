@@ -1,4 +1,5 @@
 """Where to look: preset regions, or a box around any point given with --lat/--lon."""
+import sys
 import time
 from collections import namedtuple
 from math import cos, radians
@@ -55,9 +56,20 @@ def centre(region):
     return (lat0 + lat1) / 2, (lon0 + lon1) / 2
 
 
-def targets(region):
-    """What the satellites are checked against: live ships where a keyless feed exists, else the region's centre."""
+def targets(region, planes=False):
+    """What the satellites are checked against: live ships where a keyless feed exists; elsewhere NOAA's
+    buoys and stations, or the region's centre if it has none. `planes` adds live aircraft outside the Baltic:
+    they move too fast for past pictures, so only the map shows them, under the strips to come.
+    """
     if region.feed == "digitraffic":
         return fetch.ships(region.box)
-    lat, lon = centre(region)
-    return [{"mmsi": "centre", "lat": lat, "lon": lon, "sog": None, "time": time.time(), "kind": "point"}]
+    found = fetch.stations(region.box)
+    if not found:
+        lat, lon = centre(region)
+        found = [{"mmsi": "centre", "lat": lat, "lon": lon, "sog": None, "time": time.time(), "kind": "point"}]
+    if planes:
+        try:
+            found = found + fetch.aircraft(region.box)
+        except (*fetch.NETWORK_ERRORS, ValueError, fetch.RateLimited) as err:  # the map is still useful without them
+            print(f"warning: no aircraft from adsb.lol ({err})", file=sys.stderr)
+    return found

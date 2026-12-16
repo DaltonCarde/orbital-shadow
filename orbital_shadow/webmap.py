@@ -71,8 +71,11 @@ def pass_entry(p, sat_math, when, result=None, now=None):
 def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None, region=regions.REGIONS["baltic"]):
     """Everything the page draws, as plain lists and dicts. `ids` replaces MMSIs (the demo uses made-up ones)."""
     sat_math = {name: passes.subpoint_of(s) for name, s in passes.load(orbit_records, SATELLITES).items()}
-    past = report.past_checks(ships, now, PAST_HOURS, orbit_records, catalogue_records)
-    upcoming = [p for p in report.all_passes(ships, now, NEXT_HOURS, orbit_records) if p.ships]
+    # Aircraft fly about 15 km a minute: where one is now says nothing about a pass hours away, so they are
+    # drawn for context (under a strip overhead now, say) but never counted.
+    still = [s for s in ships if s.get("kind") != "plane"]
+    past = report.past_checks(still, now, PAST_HOURS, orbit_records, catalogue_records)
+    upcoming = [p for p in report.all_passes(still, now, NEXT_HOURS, orbit_records) if p.ships]
     entries = [pass_entry(p, sat_math, "past", result) for p, result in past]
     entries += [pass_entry(p, sat_math, "next", now=now) for p in upcoming]
     pictured = {}
@@ -92,12 +95,12 @@ def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None, r
         "notice": notice,
         "past_hours": PAST_HOURS,
         "next_hours": NEXT_HOURS,
-        "box": report.box_around(ships),
-        # [id, lat, lon, speed (null = unknown), passes it was in the picture on, passes whose strip covered it,
-        #  kind: ship / point]
-        "ships": [[ids[s["mmsi"]], round(s["lat"], 4), round(s["lon"], 4),
-                   s["sog"] if s["sog"] is not None and s["sog"] < 102.2 else None,  # AIS 102.3 = not available
-                   pictured.get(s["mmsi"], []), strip_passes.get(s["mmsi"], []), s.get("kind", "ship")] for s in ships],
+        "box": report.box_around(still),
+        # [id, lat, lon, speed in knots (null = unknown), passes it was in the picture on, passes whose strip
+        #  covered it, kind (ship / buoy / plane / point), name (null = none)]
+        "ships": [[ids[s["mmsi"]], round(s["lat"], 4), round(s["lon"], 4), speed(s),
+                   pictured.get(s["mmsi"], []), strip_passes.get(s["mmsi"], []), s.get("kind", "ship"), s.get("name")]
+                  for s in ships],
         "passes": entries,
     }
 
@@ -132,6 +135,13 @@ def land_for(region, web_dir=WEB_DIR):
     box = (max(lat0 - dlat, -90), min(lat1 + dlat, 90), max(lon0 - dlon, -180), min(lon1 + dlon, 180))
     rings = [clip(r, box) for r in json.loads((web_dir / "land_world.json").read_text(encoding="utf-8"))]
     return [r for r in rings if len(r) >= 3]
+
+
+def speed(target):
+    sog = target["sog"]
+    if sog is None or (target.get("kind", "ship") == "ship" and sog >= 102.2):  # AIS 102.3 = not available
+        return None
+    return round(sog, 1)
 
 
 def _js(value):
@@ -188,7 +198,7 @@ def write_map(data_dir=fetch.DATA_DIR, web_dir=WEB_DIR, demo=False, region=regio
         data = from_snapshot(json.loads((web_dir / SNAPSHOT_FILE).read_text(encoding="utf-8")))
     else:
         now = datetime.now(timezone.utc)
-        ships = regions.targets(region)
+        ships = regions.targets(region, planes=True)
         if not ships:
             raise ValueError("Digitraffic sent no ship positions")
         data = build(ships, fetch.orbits(), None, now, region=region)

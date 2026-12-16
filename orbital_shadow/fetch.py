@@ -1,4 +1,4 @@
-"""The only module that talks to the internet: CelesTrak orbits, Digitraffic ships, image catalogues."""
+"""The only module that talks to the internet: orbits, ships, buoys, aircraft and image catalogues."""
 import gzip
 import http.client
 import json
@@ -8,6 +8,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from orbital_shadow.satellites import CELESTRAK_NAMES
@@ -16,12 +17,18 @@ CELESTRAK_URL = "https://celestrak.org/NORAD/elements/gp.php?NAME={name}&FORMAT=
 DIGITRAFFIC_URL = "https://meri.digitraffic.fi/api/ais/v1/locations"
 ODATA_URL = "https://catalogue.dataspace.copernicus.eu/odata/v1/Products"
 STAC_URL = "https://earth-search.aws.element84.com/v1/search"
+NDBC_URL = "https://www.ndbc.noaa.gov/activestations.xml"
+ADSB_URL = "https://api.adsb.lol/v2/point/{lat:.3f}/{lon:.3f}/{radius}"
 APP = "orbital-shadow/0.1"  # Digitraffic asks for an app name here, never a person's name or email
 ORBIT_MAX_AGE_S = 2 * 3600  # CelesTrak updates every 2 h and blocks IPs that download more often
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"  # same place from any folder
 CACHE_DIR = DATA_DIR / "orbits"
 CATALOGUE_DIR = DATA_DIR / "catalogue"
 PREVIEW_DIR = DATA_DIR / "previews"
+TARGET_DIR = DATA_DIR / "targets"
+STATIONS_MAX_AGE_S = 24 * 3600  # the station list changes a few times a year
+AIRCRAFT_MAX_AGE_S = 300  # adsb.lol has a small daily budget, shared with any other tool on this computer
+MAX_RADIUS_NM = 250  # adsb.lol's limit for /v2/point
 CATALOGUE_MAX_AGE_S = 3600  # new pictures appear within hours, so an hour-old answer is fresh enough
 ODATA_PAGE = 1000  # the catalogue's largest page; it refuses to skip past 10 000
 # Rough Baltic box: positions outside it are treated as bad, so one stray ship can't blow up the search area.
@@ -108,6 +115,65 @@ def ships(box=BALTIC):
         # Skips AIS "no position" (91/181), blanks, and strays outside the box (NaN fails every test).
         if box[0] <= lat <= box[1] and box[2] <= lon <= box[3]:
             out.append({"mmsi": mmsi, "lat": lat, "lon": lon, "sog": p.get("sog"), "time": stamp, "kind": "ship"})
+    return out
+
+
+def _cached(path, max_age_s, download):
+    """Text saved at path if younger than max_age_s, else download() saved there first (whole, never half)."""
+    if older_than(path, max_age_s):
+        text = download()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".part")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    return path.read_text(encoding="utf-8")
+
+
+def _get_text(url):
+    request = urllib.request.Request(url, headers={"User-Agent": APP})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read().decode("utf-8")
+
+
+def stations(box, cache_dir=TARGET_DIR):
+    """NOAA NDBC stations (buoys, coastal stations, rigs) inside box, from the public list of active stations."""
+    text = _cached(cache_dir / "ndbc_stations.xml", STATIONS_MAX_AGE_S, lambda: _get_text(NDBC_URL))
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as err:
+        raise ValueError(f"NOAA's station list is not readable XML: {err}") from err
+    out = []
+    for s in root.iter("station"):
+        try:
+            lat, lon = float(s.get("lat")), float(s.get("lon"))
+        except (TypeError, ValueError):
+            continue  # a station without a usable position can't be drawn
+        if box[0] <= lat <= box[1] and box[2] <= lon <= box[3]:
+            out.append({"mmsi": s.get("id"), "lat": lat, "lon": lon, "sog": None, "time": time.time(),
+                        "kind": "buoy", "name": f"{s.get('name', '')} ({s.get('type', 'station')})".strip()})
+    return out
+
+
+def aircraft(box, cache_dir=TARGET_DIR):
+    """Live aircraft inside box from adsb.lol (open data, ODbL), asked about a circle around the box's centre."""
+    lat0, lat1, lon0, lon1 = box
+    lat, lon = (lat0 + lat1) / 2, (lon0 + lon1) / 2
+    corner_km = ((lat1 - lat0) / 2 * 111.32) ** 2 + ((lon1 - lon0) / 2 * 111.32 * math.cos(math.radians(lat))) ** 2
+    radius = max(1, min(MAX_RADIUS_NM, math.ceil(corner_km ** 0.5 / 1.852)))
+    url = ADSB_URL.format(lat=lat, lon=lon, radius=radius)
+    path = cache_dir / f"aircraft_{lat:.3f}_{lon:.3f}_{radius}.json"
+    data = json.loads(_cached(path, AIRCRAFT_MAX_AGE_S, lambda: json.dumps(get_json(url))))
+    if not isinstance(data, dict) or not isinstance(data.get("ac"), list):
+        raise ValueError("adsb.lol answer has no aircraft list")
+    now = data.get("now", time.time() * 1000) / 1000
+    out = []
+    for a in data["ac"]:
+        lat_a, lon_a = a.get("lat"), a.get("lon")
+        if isinstance(lat_a, (int, float)) and isinstance(lon_a, (int, float)) and a.get("hex") \
+                and box[0] <= lat_a <= box[1] and box[2] <= lon_a <= box[3]:
+            out.append({"mmsi": a["hex"], "lat": lat_a, "lon": lon_a, "sog": a.get("gs"),
+                        "time": now - (a.get("seen_pos") or 0), "kind": "plane",
+                        "name": (a.get("flight") or "").strip() or None})
     return out
 
 

@@ -118,8 +118,12 @@ def print_ship_past(checks, ship, hours, save_previews):
 
 def print_area(ships, now, region):
     if region.feed is None:
-        lat, lon = regions.centre(region)
-        print(f"Area: {region.title}. No keyless ship feed here, so passes are checked at its centre, {lat:.3f}, {lon:.3f}")
+        if ships[0]["kind"] == "point":
+            print(f"Area: {region.title}. No keyless ship feed or NOAA station here, so passes are checked at its "
+                  f"centre, {ships[0]['lat']:.3f}, {ships[0]['lon']:.3f}")
+        else:
+            print(f"Area: {region.title}. No keyless ship feed here, so passes are checked at its {len(ships)} "
+                  "NOAA buoys and stations (NDBC)")
         return
     ages = [(now.timestamp() - s["time"]) / 60 for s in ships]
     _, radius = passes.area(ships)

@@ -1,9 +1,24 @@
 """Offline tests for regions and coordinate mode: boxes, command-line checks, targets and coastline cutting."""
 import argparse
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from orbital_shadow import regions, webmap
+from orbital_shadow import fetch, regions, webmap
+
+STATIONS = """<?xml version="1.0" encoding="utf-8"?><stations count="3">
+  <station id="42013" lat="27.173" lon="-82.924" name="C10 - WFS Central Buoy" type="buoy" met="y"/>
+  <station id="13001" lat="12" lon="-23" name="NE Extension" type="buoy"/>
+  <station id="BAD01" lat="" lon="-82.9" name="no position" type="fixed"/>
+</stations>"""
+AIRCRAFT = {"now": 1797443000000, "ac": [
+    {"hex": "a41412", "flight": "DAL578  ", "lat": 27.0, "lon": -83.0, "gs": 426.3, "seen_pos": 2.0},
+    {"hex": "abc123", "lat": 40.0, "lon": -83.0},  # outside the box
+    {"hex": "def456", "flight": "NOPOS"},  # no position
+]}
+TAMPA = regions.REGIONS["tampa-gulf"]
 
 
 def parse(*argv):
@@ -39,11 +54,57 @@ class Regions(unittest.TestCase):
             self.assertTrue(-80 <= lat0 < lat1 <= 80 and -180 <= lon0 < lon1 <= 180, r.name)
 
     def test_targets(self):
-        with mock.patch("orbital_shadow.fetch.ships", return_value=["ship"]) as ships:
-            self.assertEqual(regions.targets(regions.REGIONS["baltic"]), ["ship"])
+        with mock.patch("orbital_shadow.fetch.ships", return_value=["ship"]) as ships, \
+                mock.patch("orbital_shadow.fetch.stations", return_value=[]):
+            self.assertEqual(regions.targets(regions.REGIONS["baltic"], planes=True), ["ship"])  # no aircraft asked
             ships.assert_called_once_with(regions.REGIONS["baltic"].box)
             [point] = regions.targets(regions.REGIONS["panama"])
         self.assertEqual((point["kind"], point["lat"], point["lon"]), ("point", 8.75, -79.5))
+
+    def test_stations_replace_the_centre_and_aircraft_failures_are_survived(self):
+        buoy = {"mmsi": "42013", "kind": "buoy"}
+        with mock.patch("orbital_shadow.fetch.stations", return_value=[buoy]), \
+                mock.patch("orbital_shadow.fetch.aircraft", side_effect=fetch.RateLimited("429")), \
+                mock.patch("sys.stderr"):
+            self.assertEqual(regions.targets(TAMPA, planes=True), [buoy])
+
+
+class Feeds(unittest.TestCase):
+    def test_stations_inside_the_box(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("orbital_shadow.fetch._get_text", return_value=STATIONS) as get:
+            found = fetch.stations(TAMPA.box, cache_dir=Path(tmp))
+            fetch.stations(TAMPA.box, cache_dir=Path(tmp))  # second ask: from the saved copy
+        get.assert_called_once()
+        self.assertEqual([(s["mmsi"], s["kind"]) for s in found], [("42013", "buoy")])
+        self.assertIn("WFS Central Buoy", found[0]["name"])
+
+    def test_unreadable_station_list(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("orbital_shadow.fetch._get_text", return_value="<html"):
+            with self.assertRaises(ValueError):
+                fetch.stations(TAMPA.box, cache_dir=Path(tmp))
+
+    def test_aircraft_inside_the_box(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("orbital_shadow.fetch.get_json", return_value=AIRCRAFT) as get:
+            found = fetch.aircraft(TAMPA.box, cache_dir=Path(tmp))
+        radius = int(get.call_args.args[0].rsplit("/", 1)[1])
+        self.assertTrue(0 < radius <= fetch.MAX_RADIUS_NM)
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0]["name"], found[0]["kind"], found[0]["sog"]), ("DAL578", "plane", 426.3))
+        self.assertAlmostEqual(found[0]["time"], 1797443000 - 2.0)
+
+    def test_aircraft_are_drawn_but_never_counted(self):
+        snap = json.loads((webmap.WEB_DIR / webmap.SNAPSHOT_FILE).read_text(encoding="utf-8"))
+        plain = webmap.from_snapshot(snap)
+        n, lat, lon, sog = snap["ships"][0]
+        plane = {"mmsi": "a41412", "lat": lat, "lon": lon, "sog": 430.0, "time": 0, "kind": "plane", "name": "DAL578"}
+        with mock.patch("orbital_shadow.webmap.build", wraps=webmap.build) as build:
+            webmap.from_snapshot(snap)
+        args, kwargs = build.call_args
+        with_plane = webmap.build(args[0] + [plane], *args[1:], **kwargs)
+        self.assertEqual(with_plane["passes"], plain["passes"])
+        self.assertEqual(with_plane["ships"][-1][3:], [430.0, [], [], "plane", "DAL578"])
 
 
 class Coastline(unittest.TestCase):

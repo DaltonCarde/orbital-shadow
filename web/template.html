@@ -10,7 +10,7 @@
   /* same data-terminal style as Ionosphere-X: dark cards, colour only on data, 1px accent on selection */
   --ground: #171719; --surface: #131217; --raised: #212023; --border: #222224; --control: #3a3a3e;
   --text: #ffffff; --muted: #8a8c92; --accent: #4a8ad6; --warning: #d9a441;
-  --radar: #e0884a; --optical: #5cc3d6; --imaged: #4cc38a; --missed: #e5566f;
+  --radar: #e0884a; --optical: #5cc3d6; --imaged: #4cc38a; --missed: #e5566f; --buoy: #e5c07b; --plane: #b48cf0;
   --sea: #101014; --land: #28272c; --coast: #4a4950; --grid: rgba(255, 255, 255, 0.06);
   --shadow: 0 12px 28px rgba(0, 0, 0, 0.2);
   --radius-card: 6px; --radius-control: 999px; --gap: 24px; --pad: 32px; --control-height: 34px;
@@ -88,6 +88,8 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.
 .ship.in-pic { fill: var(--imaged); }
 .ship.dim { fill-opacity: 0.18; }
 .ship.picked { stroke: var(--text); stroke-width: 2; }
+.ship.buoy { stroke: var(--buoy); stroke-width: 1.5; }
+.ship.plane { fill: none; stroke: var(--plane); stroke-width: 1.2; }
 .tip { position: absolute; pointer-events: none; background: var(--raised); border: 1px solid var(--control);
   border-radius: var(--radius-card); padding: 6px 10px; font-size: 12px; white-space: nowrap; box-shadow: var(--shadow); }
 .scale { position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 11px; pointer-events: none; }
@@ -97,6 +99,7 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.
 .legend li { display: flex; align-items: center; gap: 6px; }
 .sw { width: 14px; height: 10px; border-radius: 2px; flex: none; }
 .sw.dot { width: 9px; height: 9px; border-radius: 50%; }
+.sw.ring { background: transparent; border: 2px solid; box-sizing: border-box; }
 
 .passes { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; }
 .passes li + li { border-top: 1px solid var(--border); }
@@ -208,6 +211,7 @@ footer p { margin: 0 0 6px; }
     <p>Strips are where each satellite <em>can</em> look; green outlines are pictures ESA really took (from the Copernicus catalogue), and a ship or other target counts only if it sits inside one.
        Positions are from when the map was built, so past passes assume each target stayed put: reliable for anchored ships and fixed points, rough for moving ones.</p>
     <p>Data: ship positions <a href="https://www.digitraffic.fi/en/" rel="noopener">Digitraffic</a> &copy; Fintraffic, CC BY 4.0;
+       buoys and stations from NOAA NDBC; aircraft from <a href="https://adsb.lol" rel="noopener">adsb.lol</a> (ODbL 1.0);
        contains modified Copernicus Sentinel data (ESA); Landsat courtesy of USGS; orbits from CelesTrak; coastline from Natural Earth (public domain).
        Made with <a href="https://github.com/DaltonCarde/orbital-shadow" rel="noopener">OrbitalShadow</a>.</p>
   </footer>
@@ -225,9 +229,11 @@ const midLat = (DATA.box[0] + DATA.box[1]) / 2;
 const K = Math.cos(midLat * Math.PI / 180);  // squeeze longitude so the Baltic isn't stretched sideways
 const proj = (lat, lon) => [lon * K * S, -lat * S];
 // Where there is no keyless ship feed the map shows other targets, so the words follow what is on it.
-const NOUN = DATA.ships.every((s) => (s[6] || "ship") === "ship") ? "ship" : "target";
-const KIND = { ship: "Ship", point: "Centre point" };
-const label = (s) => s[6] === "point" ? KIND.point : `${KIND[s[6]] || "Ship"} ${s[0]}`;
+// Aircraft are drawn for context only: they move too fast to match to a picture, so nothing counts them.
+const counted = DATA.ships.filter((s) => s[6] !== "plane");
+const NOUN = counted.every((s) => (s[6] || "ship") === "ship") ? "ship" : "target";
+const KIND = { ship: "Ship", point: "Centre point", buoy: "NOAA station", plane: "Aircraft" };
+const label = (s) => s[6] === "point" ? KIND.point : `${KIND[s[6]] || "Ship"} ${s[6] === "plane" && s[7] ? s[7] : s[0]}`;
 const NOUN_CAP = NOUN[0].toUpperCase() + NOUN.slice(1);
 const STATUS = { imaged: "imaged", missed: `${NOUN}s outside picture`, none: "no picture", pending: "not published yet",
                  next: "upcoming", overhead: "overhead now" };
@@ -316,8 +322,9 @@ function render() {
   DATA.ships.forEach((s, i) => {
     const [, , , , inPic, inStrip] = s;
     const viewStrips = inStrip.filter((n) => passes[n].when === view);
-    let cls = "ship";
-    if (sel) {
+    let cls = `ship ${s[6] || "ship"}`;
+    if (s[6] === "plane") { /* never counted: no state colour */ }
+    else if (sel) {
       if (sel.when === "past" && inPic.includes(picked)) cls += " in-pic";
       else if (inStrip.includes(picked)) cls += " in-strip";
       else cls += " dim";
@@ -359,12 +366,14 @@ function renderLegend() {
        ["box", "var(--radar)", "Radar strip (dashed: past)"], ["box", "var(--optical)", "Camera strip"]]
     : [["dot", "#cfd2d8", `${NOUN_CAP} in an upcoming strip`], ["dot", "var(--muted)", `${NOUN_CAP} not covered`],
        ["box", "var(--radar)", "Radar strip (Sentinel-1)"], ["box", "var(--optical)", "Camera strip (Sentinel-2, Landsat)"]];
+  if (DATA.ships.some((s) => s[6] === "buoy")) items.push(["ring", "var(--buoy)", "NOAA buoy or station (NDBC)"]);
+  if (DATA.ships.some((s) => s[6] === "plane")) items.push(["ring", "var(--plane)", "Aircraft now (adsb.lol), not counted"]);
   const legend = $("legend");
   legend.replaceChildren();
   for (const [shape, colour, label] of items) {
     const li = h("li", {}, legend);
-    const sw = h("span", { class: `sw${shape === "dot" ? " dot" : ""}`, "aria-hidden": "true" }, li);
-    sw.style.background = colour;
+    const sw = h("span", { class: `sw${shape === "box" ? "" : " dot"}${shape === "ring" ? " ring" : ""}`, "aria-hidden": "true" }, li);
+    if (shape === "ring") sw.style.borderColor = colour; else sw.style.background = colour;
     h("span", {}, li, label);
   }
 }
@@ -414,7 +423,14 @@ function pickShip(i) {
   const s = DATA.ships[i], box = $("detail");
   box.replaceChildren();
   h("h3", {}, box, label(s));
-  h("p", { class: "muted num" }, box, `${s[1].toFixed(3)}, ${s[2].toFixed(3)} · speed ${s[3] === null ? "unknown" : s[3] + " kn"}`);
+  if (s[7] && s[6] !== "plane") h("p", {}, box, s[7]);
+  h("p", { class: "muted num" }, box, `${s[1].toFixed(3)}, ${s[2].toFixed(3)}${s[6] === "buoy" || s[6] === "point" ? "" : ` · speed ${s[3] === null ? "unknown" : s[3] + " kn"}`}`);
+  if (s[6] === "plane") {
+    h("p", {}, box, "Live position when the map was built (adsb.lol). Aircraft fly about 15 km a minute, so they "
+      + "are shown for context and never matched to a picture.");
+    render();
+    return;
+  }
   if (s[3] !== null && s[3] > 1) h("p", {}, box, "This one is moving, so past passes use a rough position.");
   const pics = s[4].map((n) => passes[n]);
   h("p", {}, box, pics.length ? `Inside ${pics.length} real picture${pics.length > 1 ? "s" : ""} in the last ${DATA.past_hours} h:`
@@ -483,7 +499,8 @@ svg.addEventListener("pointermove", (e) => {
   const i = e.target.dataset ? e.target.dataset.i : undefined;
   if (i === undefined) { tip.hidden = true; return; }
   const s = DATA.ships[+i];
-  tip.textContent = `${label(s)} · ${s[3] === null ? "speed unknown" : s[3] + " kn"} · ${s[4].length} picture${s[4].length === 1 ? "" : "s"}`;
+  tip.textContent = s[6] === "plane" ? `${label(s)} · ${s[3] === null ? "speed unknown" : s[3] + " kn"} · now, not counted`
+    : `${label(s)}${(s[6] || "ship") === "ship" ? ` · ${s[3] === null ? "speed unknown" : s[3] + " kn"}` : ""} · ${s[4].length} picture${s[4].length === 1 ? "" : "s"}`;
   const box = wrap.getBoundingClientRect();
   tip.style.left = `${Math.min(e.clientX - box.left + 12, box.width - 220)}px`;
   tip.style.top = `${e.clientY - box.top + 12}px`;
@@ -516,22 +533,23 @@ window.addEventListener("resize", applyView);
 
 // ---- header, summary, finding ----
 const past = passes.filter((p) => p.when === "past"), next = passes.filter((p) => p.when === "next");
-const inPic = DATA.ships.filter((s) => s[4].length).length;
+const inPic = counted.filter((s) => s[4].length).length;
 const imaged = past.filter((p) => p.status === "imaged").length;
 $("scope").textContent = DATA.region || "Baltic Sea";
 document.querySelectorAll(".noun").forEach((n) => { n.textContent = NOUN; });
 document.querySelectorAll(".noun-pl").forEach((n) => { n.textContent = n.classList.contains("cap") ? NOUN_CAP + "s" : NOUN + "s"; });
 $("map-label").textContent = `Map of ${DATA.region || "the Baltic Sea"} with ${NOUN}s, satellite picture strips and real picture outlines`;
-$("stamp").textContent = `Built ${DATA.built} · ${ships(DATA.ships.length)}`;
+const planes = DATA.ships.length - counted.length;
+$("stamp").textContent = `Built ${DATA.built} · ${ships(counted.length)}${planes ? ` · ${planes} aircraft` : ""}`;
 $("past-h").textContent = DATA.past_hours; $("next-h").textContent = DATA.next_hours;
-$("k-ships").textContent = DATA.ships.length;
+$("k-ships").textContent = counted.length;
 $("k-pic").replaceChildren(document.createTextNode(`${inPic}`), h("span", { class: "sub" }, null, `in the last ${DATA.past_hours} h`));
 $("k-passes").replaceChildren(document.createTextNode(`${imaged} of ${past.length}`),
   h("span", { class: "sub" }, null, `${past.filter((p) => p.status === "pending").length} not published yet`));
 if (next.length) {
   $("k-next").replaceChildren(document.createTextNode(`${when(next[0].t)} UTC`), h("span", { class: "sub" }, null, `${next[0].sat}, ${ships(next[0].in_strip)}`));
 } else $("k-next").textContent = "none in window";
-$("finding").textContent = `In the last ${DATA.past_hours} h, ${inPic} of ${ships(DATA.ships.length)} sat inside a real `
+$("finding").textContent = `In the last ${DATA.past_hours} h, ${inPic} of ${ships(counted.length)} sat inside a real `
   + `satellite picture, on ${imaged} of ${past.length} passes. ` + (next.length
   ? `Next: ${next[0].sat} at ${when(next[0].t)} UTC over ${ships(next[0].in_strip)}.` : "");
 if (DATA.notice) { $("notice").textContent = DATA.notice; $("notice").hidden = false; }
