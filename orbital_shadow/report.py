@@ -3,17 +3,24 @@
     python -m orbital_shadow.report                  next 24 h of passes over the ships
     python -m orbital_shadow.report --hours 12
     python -m orbital_shadow.report --mmsi 230123456  one ship's next pass from each satellite
+    python -m orbital_shadow.report --past            last 48 h: was a picture really taken? with links
+    python -m orbital_shadow.report --past 24 --mmsi 230123456 --save-previews
 """
 import argparse
+import math
 import statistics
 import sys
 from datetime import datetime, timedelta, timezone
 
-from orbital_shadow import fetch, passes
+from orbital_shadow import catalogue, fetch, passes
 from orbital_shadow.satellites import SATELLITES
 
 NOW_WINDOW_S = 300  # a pass this close to now is "overhead now"
 MAX_ORBIT_AGE_DAYS = 5  # older orbit data drifts by tens of km
+MAX_PAST_HOURS = 14 * 24
+RESULT = {"imaged": "imaged", "missed": "picture taken, ships outside it", "none": "no picture taken",
+          "pending": "not in the catalogue yet (too recent)"}
+SHIP_RESULT = {**RESULT, "imaged": "in the picture", "missed": "picture taken, ship outside it"}
 
 
 def all_passes(ships, now, hours):
@@ -32,6 +39,71 @@ def all_passes(ships, now, hours):
     for name, satrec in sats.items():
         found += passes.find_passes(name, SATELLITES[name], passes.subpoint_of(satrec), ships, start, hours)
     return sorted(found, key=lambda p: p.time)
+
+
+def box_around(ships):
+    """Whole-degree box around the ships, so repeated runs ask the catalogue the same question."""
+    lats, lons = [s["lat"] for s in ships], [s["lon"] for s in ships]
+    return math.floor(min(lats)), math.floor(max(lats)) + 1, math.floor(min(lons)), math.floor(max(lons)) + 1
+
+
+def past_checks(ships, now, hours):
+    """Past passes over the ships, each with the catalogue's answer: [(pass, Check)]."""
+    found = [p for p in all_passes(ships, now - timedelta(hours=hours), hours) if p.ships]
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    start = hour - timedelta(hours=hours + 1)  # whole hours, so the saved answer is reused within the hour
+    end = hour + timedelta(hours=1)
+    real = []
+    for family in sorted({catalogue.family_of(p.satellite) for p in found}):
+        records = fetch.catalogue(family, box_around(ships), start, end)
+        real += catalogue.products(family, records, SATELLITES)
+    return [(p, catalogue.check(p, real, now)) for p in found]
+
+
+def print_links(product, save_previews):
+    if product is None:
+        return
+    if product.quicklook:
+        print(f"    quicklook: {product.quicklook}")
+        if save_previews:
+            try:
+                path = fetch.save_preview(product.quicklook, fetch.PREVIEW_DIR / product.name.removesuffix(".SAFE"))
+                print(f"    saved:     {path}")
+            except (*fetch.NETWORK_ERRORS, ValueError) as err:  # one missing preview shouldn't stop the report
+                print(f"    not saved: {err}", file=sys.stderr)
+    label = "USGS:     " if product.kind == "L2" else "browser:  "
+    if product.link:
+        print(f"    {label} {product.link}")
+
+
+def print_past(checks, hours, save_previews):
+    print(f"\nPast {hours} h: was a picture really taken? (UTC; checked against the real catalogues)")
+    print(f"{'Satellite':12} {'Time (UTC)':17} {'Mode':5} {'In strip':>8} {'In picture':>10}  Result")
+    for p, result in checks:
+        inside = len(result.in_picture) if result.status in ("imaged", "missed") else "-"
+        print(f"{p.satellite:12} {p.time:%Y-%m-%d %H:%M}  {catalogue.modes(result):5} {len(p.ships):>8} "
+              f"{inside:>10}  {RESULT[result.status]}")
+        print_links(catalogue.best(result), save_previews)
+    if not checks:
+        print("(no passes covered these ships in this window)")
+    counts = {s: sum(r.status == s for _, r in checks) for s in RESULT}
+    print(f"\n{counts['imaged']} imaged, {counts['missed']} missed the ships, {counts['none']} with no picture, "
+          f"{counts['pending']} not published yet.")
+    print("In strip = predicted; In picture = inside the real picture's outline. Copernicus Browser asks you to")
+    print("log in or 'use anonymously' (its cookie terms) before it shows a picture; quicklooks need neither.")
+
+
+def print_ship_past(checks, ship, hours, save_previews):
+    print_ship_header(ship)
+    print(f"Past {hours} h (UTC)")
+    print(f"{'Satellite':12} {'Time (UTC)':17} {'Mode':5} Result")
+    for p, result in checks:
+        _, when, _ = p.ships[0]
+        print(f"{p.satellite:12} {when:%Y-%m-%d %H:%M}  {catalogue.modes(result):5} {SHIP_RESULT[result.status]}")
+        print_links(result.in_picture.get(ship["mmsi"]), save_previews)
+    if not checks:
+        print("(no pass covered this ship in this window)")
+    print("Uses the ship's position now: reliable if it was anchored or moored, rough if it was moving.")
 
 
 def print_area(ships, now):
@@ -56,10 +128,14 @@ def print_passes(found, now, hours):
         print("(no passes cover these ships in this window)")
 
 
-def print_ship(found, ship):
+def print_ship_header(ship):
     sog = ship["sog"]
     speed = f"{sog} kn" if sog is not None and sog < 102.2 else "unknown"  # AIS 102.3 = not available
     print(f"\nShip {ship['mmsi']} at {ship['lat']:.3f}, {ship['lon']:.3f}, speed {speed}")
+
+
+def print_ship(found, ship):
+    print_ship_header(ship)
     print(f"{'Satellite':12} {'Time (UTC)':17} {'Sideways':>9}")
     seen = set()
     for p in found:
@@ -75,9 +151,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--hours", type=int, default=24, help="how far ahead to look (1-72)")
     parser.add_argument("--mmsi", type=int, help="show one ship")
+    parser.add_argument("--past", type=int, nargs="?", const=48, metavar="HOURS",
+                        help="look back instead (default 48 h): was a picture really taken? with links")
+    parser.add_argument("--save-previews", action="store_true", help="with --past: save quicklook JPEGs in data/previews")
     args = parser.parse_args(argv)
     if not 1 <= args.hours <= 72:
         parser.error("--hours must be between 1 and 72 (orbit data gets less accurate further out)")
+    if args.past is not None and not 1 <= args.past <= MAX_PAST_HOURS:
+        parser.error(f"--past must be between 1 and {MAX_PAST_HOURS} hours")
+    if args.save_previews and args.past is None:
+        parser.error("--save-previews needs --past")
     now = datetime.now(timezone.utc)
     try:
         ships = fetch.ships()
@@ -90,6 +173,13 @@ def main(argv=None):
             if not ships:
                 print(f"Ship {args.mmsi} is not in the Digitraffic feed right now.", file=sys.stderr)
                 return 1
+        if args.past is not None:
+            checks = past_checks(ships, now, args.past)
+            if args.mmsi is not None:
+                print_ship_past(checks, ships[0], args.past, args.save_previews)
+            else:
+                print_past(checks, args.past, args.save_previews)
+            return 0
         found = all_passes(ships, now, args.hours)
     except (*fetch.NETWORK_ERRORS, ValueError, KeyError, fetch.RateLimited) as err:
         print(f"Could not get data: {err}", file=sys.stderr)

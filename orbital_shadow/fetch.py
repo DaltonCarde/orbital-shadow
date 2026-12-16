@@ -1,4 +1,4 @@
-"""The only module that talks to the internet: CelesTrak orbits and Digitraffic ships."""
+"""The only module that talks to the internet: CelesTrak orbits, Digitraffic ships, image catalogues."""
 import gzip
 import http.client
 import json
@@ -6,6 +6,7 @@ import math
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -13,9 +14,16 @@ from orbital_shadow.satellites import CELESTRAK_NAMES
 
 CELESTRAK_URL = "https://celestrak.org/NORAD/elements/gp.php?NAME={name}&FORMAT=json"
 DIGITRAFFIC_URL = "https://meri.digitraffic.fi/api/ais/v1/locations"
+ODATA_URL = "https://catalogue.dataspace.copernicus.eu/odata/v1/Products"
+STAC_URL = "https://earth-search.aws.element84.com/v1/search"
 APP = "orbital-shadow/0.1"  # Digitraffic asks for an app name here, never a person's name or email
 ORBIT_MAX_AGE_S = 2 * 3600  # CelesTrak updates every 2 h and blocks IPs that download more often
-CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "orbits"  # same place from any folder
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"  # same place from any folder
+CACHE_DIR = DATA_DIR / "orbits"
+CATALOGUE_DIR = DATA_DIR / "catalogue"
+PREVIEW_DIR = DATA_DIR / "previews"
+CATALOGUE_MAX_AGE_S = 3600  # new pictures appear within hours, so an hour-old answer is fresh enough
+ODATA_PAGE = 1000  # the catalogue's largest page; it refuses to skip past 10 000
 # Rough Baltic box: positions outside it are treated as bad, so one stray ship can't blow up the search area.
 BALTIC = (53.0, 67.0, 9.0, 35.0)  # lat min, lat max, lon min, lon max
 NETWORK_ERRORS = (OSError, http.client.HTTPException)  # OSError covers URLError, timeouts and resets
@@ -25,8 +33,14 @@ class RateLimited(Exception):
     """The server answered 429: slow down."""
 
 
-def get_json(url, headers=None, timeout=60):
-    request = urllib.request.Request(url, headers={"User-Agent": APP, **(headers or {})})
+def get_json(url, headers=None, timeout=60, body=None):
+    """GET a JSON answer, or POST `body` as JSON when given."""
+    headers = {"User-Agent": APP, **(headers or {})}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read()
@@ -95,3 +109,80 @@ def ships():
         if BALTIC[0] <= lat <= BALTIC[1] and BALTIC[2] <= lon <= BALTIC[3]:
             out.append({"mmsi": mmsi, "lat": lat, "lon": lon, "sog": p.get("sog"), "time": stamp})
     return out
+
+
+def catalogue(family, box, start, end, cache_dir=CATALOGUE_DIR):
+    """Raw catalogue records of real pictures of `family` touching `box` (lat min, lat max, lon min, lon max)
+    taken between start and end: Copernicus Data Space for Sentinel, Earth Search for Landsat.
+
+    Both are free and keyless. The same question is answered from a saved copy for an hour.
+    """
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    for old in cache_dir.glob("*.json"):
+        if older_than(old, 24 * 3600):
+            old.unlink()  # one file per hour and area adds up; a day-old answer is never reused
+    key = "_".join([family.replace(" ", ""), *(f"{x:g}" for x in box), f"{start:%Y%m%dT%H%M}", f"{end:%Y%m%dT%H%M}"])
+    path = cache_dir / f"{key}.json"
+    if not older_than(path, CATALOGUE_MAX_AGE_S):
+        return json.loads(path.read_text(encoding="utf-8"))
+    records = _landsat(box, start, end) if family == "LANDSAT" else _sentinel(family, box, start, end)
+    tmp = path.with_suffix(".part")
+    tmp.write_text(json.dumps(records), encoding="utf-8")
+    tmp.replace(path)
+    return records
+
+
+def _sentinel(collection, box, start, end):
+    lat0, lat1, lon0, lon1 = box
+    ring = f"{lon0} {lat0},{lon1} {lat0},{lon1} {lat1},{lon0} {lat1},{lon0} {lat0}"
+    when = "%Y-%m-%dT%H:%M:%S.000Z"
+    query = (f"Collection/Name eq '{collection}' and OData.CSC.Intersects(area=geography'SRID=4326;POLYGON(({ring}))')"
+             f" and ContentDate/Start gt {start:{when}} and ContentDate/Start lt {end:{when}}"
+             " and not contains(Name,'_COG')")  # _COG files are copies of the GRD pictures
+    records = []
+    for skip in range(0, 10000, ODATA_PAGE):
+        params = {"$filter": query, "$expand": "Assets", "$orderby": "ContentDate/Start",
+                  "$top": ODATA_PAGE, "$skip": skip}
+        page = get_json(f"{ODATA_URL}?{urllib.parse.urlencode(params, quote_via=urllib.parse.quote)}",
+                        {"Accept-Encoding": "gzip"})
+        if not isinstance(page, dict) or not isinstance(page.get("value"), list):
+            raise ValueError("the Copernicus catalogue sent an answer in an unexpected shape")
+        records += page["value"]
+        if len(page["value"]) < ODATA_PAGE:
+            return records
+    raise ValueError("over 10 000 catalogue products: ask about a shorter time")
+
+
+def _landsat(box, start, end):
+    lat0, lat1, lon0, lon1 = box
+    body = {"collections": ["landsat-c2-l2"], "bbox": [lon0, lat0, lon1, lat1], "limit": 100,
+            "datetime": f"{start:%Y-%m-%dT%H:%M:%SZ}/{end:%Y-%m-%dT%H:%M:%SZ}"}
+    url, records = STAC_URL, []
+    for _ in range(20):  # at most 2000 scenes: far more than any Baltic question needs
+        page = get_json(url, {"Accept-Encoding": "gzip"}, body=body)
+        if not isinstance(page, dict) or not isinstance(page.get("features"), list):
+            raise ValueError("Earth Search sent an answer in an unexpected shape")
+        records += page["features"]
+        nxt = next((link for link in page.get("links", []) if link.get("rel") == "next"), None)
+        if not nxt or not page["features"]:
+            return records
+        url, body = nxt["href"], nxt.get("body") if nxt.get("method", "GET") == "POST" else None
+    raise ValueError("too many Landsat scenes: ask about a shorter time")
+
+
+def save_preview(url, stem):
+    """Download one quicklook (no login needed) to `stem` + .jpg or .png, unless it is already saved."""
+    for ext in (".jpg", ".png"):
+        if stem.with_name(stem.name + ext).exists():
+            return stem.with_name(stem.name + ext)
+    request = urllib.request.Request(url, headers={"User-Agent": APP})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        body = response.read()
+    # Served as octet-stream, so the first bytes say what it is: radar quicklooks are PNG, camera ones JPEG.
+    ext = ".jpg" if body.startswith(b"\xff\xd8\xff") else ".png" if body.startswith(b"\x89PNG") else None
+    if ext is None:
+        raise ValueError(f"{url} sent something that is not a JPEG or PNG picture (a sign-in page?)")
+    path = stem.with_name(stem.name + ext)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body)
+    return path

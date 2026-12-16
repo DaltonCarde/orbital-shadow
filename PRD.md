@@ -24,14 +24,19 @@ A local-first, open-source tool that:
 |--------|------|------------------|
 | CelesTrak `gp.php?NAME=...&FORMAT=json` | Orbit records (OMM) for SENTINEL-1, SENTINEL-2, LANDSAT | Updates every 2 h. Download at most once per 2 h; never retry a 403/404; 50 errors in 2 h gets the IP firewalled |
 | Digitraffic `meri.digitraffic.fi/api/ais/v1/locations` | Live Baltic ship positions (about 880 ships, median about 2 min old) | CC BY 4.0 with credit. `Digitraffic-User` header (app name, no personal info), gzip. 60 requests/min per IP without the header, more with it. Content cached 60 s |
-| Copernicus Data Space OData catalogue | Real Sentinel images by place and time | Free search, no key (Phase 2) |
-| Earth Search STAC `landsat-c2-l2` | Real Landsat images | Free search, no key (Phase 2) |
+| Copernicus Data Space OData catalogue `catalogue.dataspace.copernicus.eu/odata/v1/Products` | Real Sentinel pictures by place and time, with `GeoFootprint` outlines and quicklooks (`Assets(<id>)/$value`, no login) | Search needs no key. No published per-minute limit for anonymous search (the quotas page lists account limits only: 2000/min applies to S3). `$top` max 1000 (default 20), `$skip` max 10 000. We send one search per family per run, cached 1 h |
+| Earth Search STAC `landsat-c2-l2` | Real Landsat pictures | Free search, no key, no rate-limit headers seen. Level-2 scenes appear about 11 days after the pass. Thumbnails sit in a requester-pays bucket, and USGS previews need a login, so there's a link only |
+| Copernicus Browser `browser.dataspace.copernicus.eu/?lat=&lng=&zoom=&datasetId=&fromTime=&toTime=` | Viewing a picture | Dataset IDs checked in the app (2026-12-16): `S1_CDAS_{IW,EW}_{VVVH,HHHV,VV,HH}`, `S2_L1C_CDAS`, `S2_L2A_CDAS`. Asks to log in or "use anonymously" (cookie terms) first |
 | adsb.lol `/v2/point` | Aircraft, optional | 500 requests/day per IP, **shared with Ionosphere-X**: on-demand snapshots only (Phase 4) |
 
 ## Definitions
 - **Picture strip:** the band of ground a sensor sees, as distances sideways from the point under the satellite. Sentinel-1: 213-637 km to the right (IW 29.1-46.0 and EW 18.9-47.0 degree incidence from 693 km). Sentinel-2: 145 km each side. Landsat: 92.5 km each side.
 - **Pass covers a ship:** at the moment the ship is closest to the satellite's ground track, its sideways distance is inside the strip, on the right side, and (cameras only) the sun is at least the sensor's minimum height: Sentinel-2 5 degrees, Landsat 15 degrees.
 - **Usable ship:** a numeric position inside a rough Baltic box (53-67 N, 9-35 E). Blanks, AIS "no position" (91/181) and strays are skipped, so one bad position can't stretch the search area.
+- **Picture:** all catalogue files from one acquisition. Sentinel-1: one datatake (the 6-character ID in the name), covering its RAW, SLC, GRD and OCN files. GRD is the ready-to-view picture, so its quicklook is shown. `_COG` files are format copies and are skipped. Sentinel-2: one datatake's 100 km tiles (L1C and L2A).
+- **Match:** a picture belongs to a pass if it's from the same satellite and its time is within 10 minutes of the pass (a Sentinel-2 file carries its datatake's start time, minutes before it reaches the Baltic; passes of one satellite are 100 minutes apart). Validation keeps the strict 3-minute rule.
+- **Imaged:** the ship lies inside a picture's real outline (point-in-polygon on `GeoFootprint`), not just inside the predicted strip.
+- **Not in the catalogue yet:** no picture, and the pass was less than 3 h ago (Sentinel-1), 12 h (Sentinel-2) or 14 days (Landsat).
 - **Satellites watched:** Sentinel-1C/1D, Sentinel-2A/2B/2C, Landsat 8/9. Left out: Sentinel-1B (failed 2021), Landsat 7 (retired), Sentinel-1A (no Baltic images in the 30 days to 2026-12-16).
 
 ## Validation (Phase 1)
@@ -46,30 +51,40 @@ A local-first, open-source tool that:
 
 Every real image was predicted within 3 minutes. Extra predictions are passes where ESA didn't image, which Phase 2 handles.
 
+`python -m orbital_shadow.validate` reruns this scoring for the 14 days ending a few hours ago. On 2026-12-16 (window ending 12:00 UTC) it found 14/14, 5/5, 10/10 and 9/9: 38 of 38 real pictures predicted. Phase 1's window ended earlier that day and counted 40.
+
+## Live check (Phase 2)
+`report --past 48` on 2026-12-16: 15 past passes over 876 ships, 13 imaged, 1 picture taken with the ships outside it, 1 too recent to be published, 0 with no picture at all. Over a whole sea area, some part of nearly every pass gets imaged. The per-ship "In picture" count is the useful number. Quicklooks downloaded as PNG (radar) and JPEG (camera).
+
 ## Architecture
 ```
 orbital_shadow/
-  fetch.py       internet only: CelesTrak (2 h cache) + Digitraffic
+  fetch.py       internet only: CelesTrak (2 h cache), Digitraffic, catalogues (1 h cache), quicklooks
   satellites.py  satellites and strip geometry
   geo.py         pure math: Earth rotation, ground point, sun height
   passes.py      pure math: pass windows, per-ship coverage
-  report.py      command line
+  catalogue.py   pure: catalogue files -> pictures, pass matching, point-in-polygon
+  report.py      command line (--past checks the catalogues)
+  validate.py    scores predictions against real pictures at Helsinki and Bornholm
 tests/           offline tests (no network)
-data/            orbit cache and later history (git-ignored)
+tests/samples/  small real catalogue answers for the offline tests
+data/            orbit and catalogue caches, previews, later history (git-ignored)
 ```
 
 ## Phases
 1. **Pass prediction + report** (done)
-2. **Catalogue check:** for each pass, ask Copernicus / Earth Search whether an image exists, and print its link
+2. **Catalogue check** (done): `report --past`, ship-in-outline check, quicklooks, `validate`
+   - *2b (optional):* ESA's Sentinel-1 acquisition plans, about 12 days ahead, to turn "next pass" into "next confirmed picture"
 3. **Ship history:** save positions so past passes use where the ship really was, not where it is now
 4. **Map + aircraft:** offline HTML map of strips and ships; optional adsb.lol snapshot on demand
 
 ## Risks
-- Predicted ≠ imaged: ESA's acquisition plans skip passes (Phase 2 fixes this).
+- Predicted ≠ imaged: ESA's acquisition plans skip passes. Phase 2 shows this for past passes; future passes still show "could image".
+- Past ship positions: `--past --mmsi` uses where the ship is now (Phase 3 fixes this).
 - Moving ships: future passes assume a ship stays put, which is fine for anchored ships but rough for ones under way.
 - Coverage: Digitraffic covers the Baltic around Finland only, and ships can turn AIS off.
 - Orbit age: predictions further out than about 3 days get less accurate, so `--hours` is capped at 72.
 
 ## Open questions
-- Should Phase 2 use ESA's published Sentinel-1 acquisition plans for future passes too?
+- Phase 2b: are ESA's Sentinel-1 acquisition-plan files free to download without an account?
 - Add a second ship feed (aisstream.io, free key) for wider coverage?

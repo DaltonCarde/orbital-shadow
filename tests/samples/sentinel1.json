@@ -1,0 +1,203 @@
+[
+ {
+  "Id": "d4eea4b7-6fe6-40de-b133-9f7ed61034ef",
+  "Name": "S1D_IW_SLC__1SDV_20261215T162828_20261215T162855_005918_00B6B5_18C7.SAFE",
+  "ContentDate": {
+   "Start": "2026-12-15T16:28:28.243192Z",
+   "End": "2026-12-15T16:28:55.218257Z"
+  },
+  "GeoFootprint": {
+   "type": "Polygon",
+   "coordinates": [
+    [
+     [
+      15.666831,
+      58.589172
+     ],
+     [
+      16.330116,
+      56.986202
+     ],
+     [
+      20.595364,
+      57.409172
+     ],
+     [
+      20.129396,
+      59.019081
+     ],
+     [
+      15.666831,
+      58.589172
+     ]
+    ]
+   ]
+  },
+  "Assets": [
+   {
+    "Type": "QUICKLOOK",
+    "Id": "140a5eb3-0252-49e0-8d29-bfc61e7e6e1a",
+    "DownloadLink": "https://catalogue.dataspace.copernicus.eu/odata/v1/Assets(140a5eb3-0252-49e0-8d29-bfc61e7e6e1a)/$value",
+    "S3Path": "/eodata/Sentinel-1/SAR/IW_SLC__1S/2026/12/15/S1D_IW_SLC__1SDV_20261215T162828_20261215T162855_005918_00B6B5_18C7.SAFE"
+   }
+  ]
+ },
+ {
+  "Id": "06f0ef40-b7fa-4759-9243-0dad9ac8434d",
+  "Name": "S1D_IW_GRDH_1SDV_20261215T162829_20261215T162854_005918_00B6B5_2A3A.SAFE",
+  "ContentDate": {
+   "Start": "2026-12-15T16:28:29.436714Z",
+   "End": "2026-12-15T16:28:54.435947Z"
+  },
+  "GeoFootprint": {
+   "type": "Polygon",
+   "coordinates": [
+    [
+     [
+      15.688862,
+      58.542969
+     ],
+     [
+      16.303087,
+      57.057346
+     ],
+     [
+      20.641747,
+      57.485798
+     ],
+     [
+      20.209415,
+      58.977558
+     ],
+     [
+      15.688862,
+      58.542969
+     ]
+    ]
+   ]
+  },
+  "Assets": [
+   {
+    "Type": "QUICKLOOK",
+    "Id": "f4e997af-fca4-4ebb-acdc-d0614a4403eb",
+    "DownloadLink": "https://catalogue.dataspace.copernicus.eu/odata/v1/Assets(f4e997af-fca4-4ebb-acdc-d0614a4403eb)/$value",
+    "S3Path": "/eodata/Sentinel-1/SAR/IW_GRDH_1S/2026/12/15/S1D_IW_GRDH_1SDV_20261215T162829_20261215T162854_005918_00B6B5_2A3A.SAFE"
+   }
+  ]
+ },
+ {
+  "Id": "0e5aab70-b2dd-4534-90bd-947bc71ad9bc",
+  "Name": "S1D_IW_GRDH_1SDV_20261215T162829_20261215T162854_005918_00B6B5_DC56_COG.SAFE",
+  "ContentDate": {
+   "Start": "2026-12-15T16:28:29.436714Z",
+   "End": "2026-12-15T16:28:54.435947Z"
+  },
+  "GeoFootprint": {
+   "type": "Polygon",
+   "coordinates": [
+    [
+     [
+      15.688862,
+      58.542969
+     ],
+     [
+      16.303087,
+      57.057346
+     ],
+     [
+      20.641747,
+      57.485798
+     ],
+     [
+      20.209415,
+      58.977558
+     ],
+     [
+      15.688862,
+      58.542969
+     ]
+    ]
+   ]
+  },
+  "Assets": [
+   {
+    "Type": "QUICKLOOK",
+    "Id": "b9757e93-b4f8-46e1-adfe-1b9636eefe82",
+    "DownloadLink": "https://catalogue.dataspace.copernicus.eu/odata/v1/Assets(b9757e93-b4f8-46e1-adfe-1b9636eefe82)/$value",
+    "S3Path": "/eodata/Sentinel-1/SAR/IW_GRDH_1S-COG/2026/12/15/S1D_IW_GRDH_1SDV_20261215T162829_20261215T162854_005918_00B6B5_DC56_COG.SAFE"
+   }
+  ]
+ },
+ {
+  "Id": "d77f4b92-b371-4a3e-9d29-adbd11aa2105",
+  "Name": "S1D_IW_OCN__2SDV_20261215T162829_20261215T162854_005918_00B6B5_290C.SAFE",
+  "ContentDate": {
+   "Start": "2026-12-15T16:28:29.436714Z",
+   "End": "2026-12-15T16:28:54.435947Z"
+  },
+  "GeoFootprint": {
+   "type": "Polygon",
+   "coordinates": [
+    [
+     [
+      15.688862,
+      58.542969
+     ],
+     [
+      16.303087,
+      57.057346
+     ],
+     [
+      20.641912,
+      57.485813
+     ],
+     [
+      20.209587,
+      58.977573
+     ],
+     [
+      15.688862,
+      58.542969
+     ]
+    ]
+   ]
+  },
+  "Assets": []
+ },
+ {
+  "Id": "9677ab67-8d33-4ee0-a049-4f5dd97dd264",
+  "Name": "S1D_IW_RAW__0SDV_20261215T162825_20261215T162858_005918_00B6B5_0771.SAFE",
+  "ContentDate": {
+   "Start": "2026-12-15T16:28:25.741081Z",
+   "End": "2026-12-15T16:28:58.140984Z"
+  },
+  "GeoFootprint": {
+   "type": "Polygon",
+   "coordinates": [
+    [
+     [
+      20.47,
+      57.0494
+     ],
+     [
+      19.9127,
+      58.9943
+     ],
+     [
+      15.665,
+      58.6618
+     ],
+     [
+      16.4442,
+      56.7286
+     ],
+     [
+      20.47,
+      57.0494
+     ]
+    ]
+   ]
+  },
+  "Assets": []
+ }
+]

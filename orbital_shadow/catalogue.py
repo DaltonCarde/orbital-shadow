@@ -1,0 +1,150 @@
+"""Was a picture really taken on a pass, and where can you see it? Pure, no network.
+
+Turns raw catalogue records into Products, groups them into pictures, and checks each ship against
+each picture's real outline (its footprint) instead of the predicted strip.
+"""
+import re
+from collections import Counter, namedtuple
+from datetime import datetime, timedelta, timezone
+
+# One catalogue file. group: files from the same acquisition (one picture), e.g. a Sentinel-1 datatake.
+# kind: GRD/SLC/RAW/OCN (radar), L1C/L2A (Sentinel-2), L2 (Landsat). mode: IW/EW (radar only).
+Product = namedtuple("Product", "satellite group start name kind mode footprint quicklook link")
+# status: imaged (a ship is inside a picture), missed (pictures taken, ships outside them),
+# none (nothing taken), pending (too recent: the catalogue may not have it yet).
+Check = namedtuple("Check", "status pictures in_picture")  # in_picture: {mmsi: Product holding that ship}
+
+FAMILIES = ("SENTINEL-1", "SENTINEL-2", "LANDSAT")
+# Passes of one satellite are 100 min apart, so a wide window can't pick up the wrong pass; it needs to be
+# wide because a Sentinel-2 file carries its datatake's start time, minutes before it reaches the Baltic.
+MATCH = timedelta(minutes=10)
+# How long after a pass its pictures may still be missing. Checked 2026-12-16: Sentinel-1 about 1 h,
+# Sentinel-2 L1C 2-3 h, Landsat Level-2 about 11 days.
+PUBLISH_WAIT = {"SENTINEL-1": timedelta(hours=3), "SENTINEL-2": timedelta(hours=12), "LANDSAT": timedelta(days=14)}
+BROWSER = "https://browser.dataspace.copernicus.eu/?zoom=8&lat={lat:.3f}&lng={lon:.3f}&datasetId={dataset}" \
+          "&fromTime={start:%Y-%m-%dT%H:%M:%S}.000Z&toTime={end:%Y-%m-%dT%H:%M:%S}.000Z"
+POLARISATION = {"SSV": "VV", "SDV": "VVVH", "SSH": "HH", "SDH": "HHHV"}  # Copernicus Browser layer names
+# S1D_IW_GRDH_1SDV_20261214T043125_20261214T043150_005896_00B60C_7513.SAFE: satellite, mode, kind, polarisation, datatake
+S1_NAME = re.compile(r"^S1([A-Z])_(\w\w)_(\w{3})\w_\d(S[SD][HV])_\d{8}T\d{6}_\d{8}T\d{6}_\d{6}_([0-9A-F]{6})_")
+# S2B_MSIL1C_20261212T095329_N0513_R079_T35VLE_20261212T114416.SAFE: satellite, level, datatake start
+S2_NAME = re.compile(r"^S2([A-Z])_MSI(L1C|L2A)_(\d{8}T\d{6})_")
+
+
+def family_of(satellite):
+    return next(f for f in FAMILIES if satellite.startswith(f))
+
+
+def parse_time(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+def centre(footprint):
+    ring = footprint["coordinates"][0] if footprint["type"] == "Polygon" else footprint["coordinates"][0][0]
+    ring = ring[:-1] if ring[0] == ring[-1] else ring
+    return sum(p[1] for p in ring) / len(ring), sum(p[0] for p in ring) / len(ring)
+
+
+def browser_link(dataset, start, footprint):
+    lat, lon = centre(footprint)
+    return BROWSER.format(lat=lat, lon=lon, dataset=dataset, start=start - timedelta(minutes=1),
+                          end=start + timedelta(minutes=9))  # under the 10 min between Sentinel-2A and 2B
+
+
+def products(family, records, watched):
+    """Products from raw catalogue records, keeping only the satellites in `watched`."""
+    out = []
+    for r in records:
+        try:
+            if family == "LANDSAT":
+                p = r["properties"]
+                satellite = p["platform"].upper().replace("-", " ")  # landsat-8 -> LANDSAT 8
+                usgs = next((link["href"] for link in r.get("links", []) if link.get("rel") == "via"), None)
+                item = usgs or next(link["href"] for link in r["links"] if link.get("rel") == "self")
+                out.append(Product(satellite, r["id"], parse_time(p["datetime"]), r["id"], "L2", None,
+                                   r["geometry"], None, item))
+                continue
+            name, start, footprint = r["Name"], parse_time(r["ContentDate"]["Start"]), r["GeoFootprint"]
+            quicklook = next((a["DownloadLink"] for a in r.get("Assets") or [] if a.get("Type") == "QUICKLOOK"), None)
+        except (KeyError, TypeError, ValueError, StopIteration) as err:
+            raise ValueError(f"catalogue record in an unexpected shape: {err!r}") from err
+        if "_COG" in name:
+            continue  # a copy of a GRD file in another format
+        s1, s2 = S1_NAME.match(name), S2_NAME.match(name)
+        if family == "SENTINEL-1" and s1:
+            letter, mode, kind, pol, datatake = s1.groups()
+            satellite = f"SENTINEL-1{letter}"
+            link = browser_link(f"S1_CDAS_{mode}_{POLARISATION[pol]}", start, footprint) if kind == "GRD" else None
+            out.append(Product(satellite, datatake, start, name, kind, mode, footprint, quicklook, link))
+        elif family == "SENTINEL-2" and s2:
+            letter, level, datatake = s2.groups()
+            link = browser_link(f"S2_{level}_CDAS", start, footprint)
+            out.append(Product(f"SENTINEL-2{letter}", datatake, start, name, level, None, footprint, quicklook, link))
+        # Other names (auxiliary files, other missions' formats) are not pictures, so they are left out.
+    return [p for p in out if p.satellite in watched]
+
+
+def pictures(found):
+    """Products grouped into pictures: {(satellite, group): [products]}."""
+    out = {}
+    for p in found:
+        out.setdefault((p.satellite, p.group), []).append(p)
+    return out
+
+
+def inside(lat, lon, footprint):
+    """Is (lat, lon) inside a GeoJSON Polygon or MultiPolygon? Counts edge crossings of a ray going east.
+
+    shortcut: holes are ignored and edges are straight lines in lat/lon, fine for picture outlines in
+    the Baltic; upgrade if footprints ever cross the 180th meridian or have holes.
+    """
+    polygons = [footprint["coordinates"]] if footprint["type"] == "Polygon" else footprint["coordinates"]
+    for polygon in polygons:
+        ring, hit = polygon[0], False
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            (x1, y1), (x2, y2) = a[:2], b[:2]
+            if (y1 > lat) != (y2 > lat) and lon < x1 + (lat - y1) * (x2 - x1) / (y2 - y1):
+                hit = not hit
+        if hit:
+            return True
+    return False
+
+
+# Which file to show for a ship: one with a quicklook, and radar GRD (the ready-to-view picture) first.
+KIND_ORDER = ("GRD", "L1C", "L2A", "L2", "SLC")
+
+
+def rank(product):
+    return product.quicklook is None, KIND_ORDER.index(product.kind) if product.kind in KIND_ORDER else 99
+
+
+def check(p, found, now):
+    """Was a picture taken on predicted pass `p`, and which of its ships are really inside one?"""
+    times = [when for _, when, _ in p.ships]
+    lo, hi = min(times) - MATCH, max(times) + MATCH
+    mine = [x for x in found if x.satellite == p.satellite and lo <= x.start <= hi]
+    in_picture = {}
+    for ship, _, _ in p.ships:
+        holders = [x for x in mine if inside(ship["lat"], ship["lon"], x.footprint)]
+        if holders:
+            in_picture[ship["mmsi"]] = min(holders, key=rank)
+    if in_picture:
+        status = "imaged"
+    elif mine:
+        status = "missed"
+    elif now - max(times) < PUBLISH_WAIT[family_of(p.satellite)]:
+        status = "pending"
+    else:
+        status = "none"
+    return Check(status, mine, in_picture)
+
+
+def modes(result):
+    return "+".join(sorted({x.mode for x in result.pictures if x.mode})) or "-"
+
+
+def best(result):
+    """The product holding the most ships: the one to look at first."""
+    if not result.in_picture:
+        return None
+    counts = Counter(x.name for x in result.in_picture.values())
+    return max(result.in_picture.values(), key=lambda x: (counts[x.name], x.link is not None))

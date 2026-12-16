@@ -1,0 +1,49 @@
+[
+ {
+  "id": "LC08_L2SP_190020_20261113_02_T2",
+  "geometry": {
+   "type": "Polygon",
+   "coordinates": [
+    [
+     [
+      19.254049431579727,
+      58.391787673030684
+     ],
+     [
+      18.352982019449072,
+      56.70802543223974
+     ],
+     [
+      21.25965627447604,
+      56.212985159583454
+     ],
+     [
+      22.28998267239042,
+      57.88328117351311
+     ],
+     [
+      19.254049431579727,
+      58.391787673030684
+     ]
+    ]
+   ]
+  },
+  "properties": {
+   "datetime": "2026-11-13T09:43:00.453706Z",
+   "platform": "landsat-8"
+  },
+  "links": [
+   {
+    "rel": "self",
+    "type": "application/geo+json",
+    "href": "https://earth-search.aws.element84.com/v1/collections/landsat-c2-l2/items/LC08_L2SP_190020_20261113_02_T2"
+   },
+   {
+    "rel": "via",
+    "href": "https://landsatlook.usgs.gov/stac-server/collections/landsat-c2l2-sr/items/LC08_L2SP_190020_20261113_20261124_02_T2_SR",
+    "type": "application/json",
+    "title": "USGS STAC Item"
+   }
+  ]
+ }
+]
