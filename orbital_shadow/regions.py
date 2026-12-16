@@ -4,7 +4,7 @@ import time
 from collections import namedtuple
 from math import cos, radians
 
-from orbital_shadow import fetch
+from orbital_shadow import fetch, shiplog
 
 # box: lat min, lat max, lon min, lon max. feed: the keyless ship feed for the area, or None.
 Region = namedtuple("Region", "name title box feed")
@@ -15,6 +15,7 @@ REGIONS = {
     "english-channel": Region("english-channel", "English Channel", (49.0, 51.5, -6.0, 2.5), None),
     "strait-of-hormuz": Region("strait-of-hormuz", "Strait of Hormuz", (24.5, 27.5, 54.5, 58.5), None),
     "panama": Region("panama", "Panama Canal approaches", (7.0, 10.5, -81.0, -78.0), None),
+    "south-china-sea": Region("south-china-sea", "South China Sea", (5.0, 23.0, 105.0, 121.0), None),
 }
 AROUND_KM = 150  # --lat/--lon: a box reaching this far each way
 MAX_LAT = 80  # strips and boxes get unreliable near the poles
@@ -56,13 +57,20 @@ def centre(region):
     return (lat0 + lat1) / 2, (lon0 + lon1) / 2
 
 
-def targets(region, planes=False):
+def targets(region, planes=False, log=False):
     """What the satellites are checked against: live ships where a keyless feed exists; elsewhere NOAA's
     buoys and stations, or the region's centre if it has none. `planes` adds live aircraft outside the Baltic:
     they move too fast for past pictures, so only the map shows them, under the strips to come.
+    `log` saves the ships to the history log (data/ships.jsonl), so later runs can replay where they were.
     """
     if region.feed == "digitraffic":
-        return fetch.ships(region.box)
+        ships = fetch.ships(region.box)
+        if log:
+            try:
+                shiplog.record(ships)
+            except (OSError, ValueError) as err:  # the history is a bonus: today's answer still works without it
+                print(f"warning: could not save the ship history ({err})", file=sys.stderr)
+        return ships
     found = fetch.stations(region.box)
     if not found:
         lat, lon = centre(region)

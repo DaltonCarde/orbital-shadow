@@ -152,14 +152,19 @@ def rank(product):
     return product.quicklook is None, KIND_ORDER.index(product.kind) if product.kind in KIND_ORDER else 99
 
 
-def check(p, found, now):
-    """Was a picture taken on predicted pass `p`, and which of its ships are really inside one?"""
+def check(p, found, now, where=None):
+    """Was a picture taken on predicted pass `p`, and which of its ships are really inside one?
+
+    `where(ship, when)` gives a ship's position at the moment the satellite passed it (from the ship log), or
+    None; without one, or when it says None, the ship's latest position is used.
+    """
     times = [when for _, when, _ in p.ships]
     lo, hi = min(times) - MATCH_BEFORE, max(times) + MATCH
     mine = [x for x in found if x.satellite == p.satellite and lo <= x.start <= hi]
     in_picture = {}
-    for ship, _, _ in p.ships:
-        holders = [x for x in mine if inside(ship["lat"], ship["lon"], x.footprint)]
+    for ship, when, _ in p.ships:
+        lat, lon = (where and where(ship, when)) or (ship["lat"], ship["lon"])
+        holders = [x for x in mine if inside(lat, lon, x.footprint)]
         if holders:
             in_picture[ship["mmsi"]] = min(holders, key=rank)
     if in_picture:

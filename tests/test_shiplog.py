@@ -1,0 +1,69 @@
+"""Offline tests for the ship log: saving checks, trimming old ones, replaying tracks and finding AIS silences."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from orbital_shadow import shiplog
+
+DAY = 86400
+
+
+def ship(mmsi, t, lat=60.0, lon=20.0):
+    return {"mmsi": mmsi, "time": t, "lat": lat, "lon": lon, "sog": 5.0}
+
+
+class Log(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "ships.jsonl"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_record_keeps_only_new_positions(self):
+        shiplog.record([ship(1, 1000), ship(2, 1000)], now=1100, path=self.path)
+        poll = shiplog.record([ship(1, 1000), ship(2, 1500)], now=1600, path=self.path)
+        self.assertEqual([f[0] for f in poll["fixes"]], [2])  # ship 1 sent nothing new
+        known, times = shiplog.tracks(shiplog.load(self.path))
+        self.assertEqual(times, [1100, 1600])
+        self.assertEqual(known[2], [(1000, 60.0, 20.0), (1500, 60.0, 20.0)])
+
+    def test_old_checks_are_dropped(self):
+        shiplog.record([ship(1, 0)], now=0, path=self.path)
+        shiplog.record([ship(1, 15 * DAY)], now=15 * DAY, path=self.path)
+        self.assertEqual([p["t"] for p in shiplog.load(self.path)], [15 * DAY])
+
+    def test_bad_lines_are_skipped_with_a_warning(self):
+        self.path.write_text('{"t": 5, "fixes": []}\nnot json\n{"fixes": []}\n[]\nnull\n{"t": 6, "fixes": [[1, 2]]}\n',
+                             encoding="utf-8")
+        with mock.patch("sys.stderr") as err:
+            self.assertEqual([p["t"] for p in shiplog.load(self.path)], [5])
+            shiplog.record([ship(1, 1000)], now=1100, path=self.path)  # a damaged log never stops a run
+        self.assertIn("line 2", "".join(str(c) for c in err.write.call_args_list))
+
+    def test_an_empty_feed_answer_is_not_logged(self):
+        with self.assertRaises(ValueError):
+            shiplog.record([], now=1100, path=self.path)
+        self.assertFalse(self.path.exists())
+
+    def test_missing_log_is_empty(self):
+        self.assertEqual(shiplog.load(self.path), [])
+
+
+class Replay(unittest.TestCase):
+    TRACK = [(0, 60.0, 20.0), (600, 60.1, 20.2), (5000, 61.0, 21.0)]
+
+    def test_between_two_close_fixes(self):
+        self.assertEqual(shiplog.position_at(self.TRACK, 300), (60.05, 20.1))
+        self.assertEqual(shiplog.position_at(self.TRACK, 600), (60.1, 20.2))
+
+    def test_no_guess_across_long_gaps_or_outside_the_track(self):
+        self.assertIsNone(shiplog.position_at(self.TRACK, 2000))  # fixes 73 min apart: it could have turned
+        self.assertIsNone(shiplog.position_at(self.TRACK, -1))
+        self.assertIsNone(shiplog.position_at(self.TRACK, 6000))
+        self.assertIsNone(shiplog.position_at(None, 10))
+
+
+if __name__ == "__main__":
+    unittest.main()

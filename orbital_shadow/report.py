@@ -14,7 +14,7 @@ import statistics
 import sys
 from datetime import datetime, timedelta, timezone
 
-from orbital_shadow import catalogue, fetch, passes, regions
+from orbital_shadow import catalogue, fetch, passes, regions, shiplog
 from orbital_shadow.satellites import SATELLITES
 
 NOW_WINDOW_S = 300  # a pass this close to now is "overhead now"
@@ -58,16 +58,17 @@ def catalogue_records(ships, now, hours, families):
     return {family: fetch.catalogue(family, box_around(ships), start, end) for family in families}
 
 
-def past_checks(ships, now, hours, orbit_records=None, records=None):
+def past_checks(ships, now, hours, orbit_records=None, records=None, where=None):
     """Past passes over the ships, each with the catalogue's answer: [(pass, Check)].
 
     Orbits and catalogue answers ({family: records}) are downloaded unless given (the demo map gives them).
+    `where` replays ship positions from the ship log (see catalogue.check).
     """
     found = [p for p in all_passes(ships, now - timedelta(hours=hours), hours, orbit_records) if p.ships]
     families = sorted({catalogue.family_of(p.satellite) for p in found})
     records = catalogue_records(ships, now, hours, families) if records is None else records
     real = [x for f in families for x in catalogue.products(f, records.get(f, []), SATELLITES)]
-    return [(p, catalogue.check(p, real, now)) for p in found]
+    return [(p, catalogue.check(p, real, now, where)) for p in found]
 
 
 def print_links(product, save_previews):
@@ -104,17 +105,19 @@ def print_past(checks, hours, save_previews):
     print("log in or 'use anonymously' (its cookie terms) before it shows a picture; quicklooks need neither.")
 
 
-def print_ship_past(checks, ship, hours, save_previews):
+def print_ship_past(checks, ship, hours, save_previews, where=None):
     print_ship_header(ship)
     print(f"Past {hours} h (UTC)")
-    print(f"{'Satellite':16} {'Time (UTC)':17} {'Mode':5} Result")
+    print(f"{'Satellite':16} {'Time (UTC)':17} {'Mode':5} {'Position used':19} Result")
     for p, result in checks:
         _, when, _ = p.ships[0]
-        print(f"{p.satellite:16} {when:%Y-%m-%d %H:%M}  {catalogue.modes(result):5} {SHIP_RESULT[result.status]}")
+        used = "interpolated track" if where and where(ship, when) else "latest position"
+        print(f"{p.satellite:16} {when:%Y-%m-%d %H:%M}  {catalogue.modes(result):5} {used:19} {SHIP_RESULT[result.status]}")
         print_links(result.in_picture.get(ship["mmsi"]), save_previews)
     if not checks:
         print("(no pass covered this ship in this window)")
-    print("Uses the ship's position now: reliable if it was anchored or moored, rough if it was moving.")
+    print("Interpolated track = where the ship was at that moment, from the ship log (data/ships.jsonl).")
+    print("Latest position = where it is now: reliable if it was anchored or moored, rough if it was moving.")
 
 
 def print_area(ships, now, region):
@@ -186,7 +189,7 @@ def main(argv=None):
         parser.error(f"--mmsi needs a ship feed, and {region.title} has none without a key")
     now = datetime.now(timezone.utc)
     try:
-        ships = regions.targets(region)
+        ships = regions.targets(region, log=True)
         if not ships:
             print("Digitraffic sent no ship positions.", file=sys.stderr)
             return 1
@@ -197,9 +200,10 @@ def main(argv=None):
                 print(f"Ship {args.mmsi} is not in the Digitraffic feed right now.", file=sys.stderr)
                 return 1
         if args.past is not None:
-            checks = past_checks(ships, now, args.past)
+            where = shiplog.replay(shiplog.load()) if region.feed == "digitraffic" else None
+            checks = past_checks(ships, now, args.past, where=where)
             if args.mmsi is not None:
-                print_ship_past(checks, ships[0], args.past, args.save_previews)
+                print_ship_past(checks, ships[0], args.past, args.save_previews, where)
             else:
                 print_past(checks, args.past, args.save_previews)
             return 0
