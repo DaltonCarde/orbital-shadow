@@ -24,8 +24,14 @@ function fillSwitcher() {
   if (bundled.includes("custom")) add(real, "custom", DATA.regions.custom.region);
   if (!guess.children.length) guess.remove();
 }
+function remember(hash) {  // the address keeps the view, so a reload or a shared link opens it again
+  try { history.replaceState(null, "", hash); }
+  catch (err) { console.warn("This page can't keep the view in its address here:", err); }  // e.g. a data: preview
+}
 function go(key) {
+  remember(`#${key}`);
   $("region").value = key;
+  $("coords").value = "";
   $("goto-error").hidden = true; $("coords").removeAttribute("aria-invalid");
   if (key === "world") showWorld(null);
   else if (bundled.includes(key)) showRegion(key);
@@ -36,19 +42,26 @@ function go(key) {
   tick();
 }
 $("region").addEventListener("change", (e) => go(e.target.value));
-$("goto").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const parts = $("coords").value.trim().split(/[\s,;]+/).map(Number);
+function parsePoint(text) {  // "27.6, -82.8" -> [27.6, -82.8], or null
+  const parts = text.trim().split(/[\s,;]+/).map(Number);
   const [lat, lon] = parts;
-  if (parts.length !== 2 || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) {
-    $("goto-error").textContent = "Type a latitude (-85 to 85) and a longitude (-180 to 180), like 27.6, -82.8";
-    $("goto-error").hidden = false; $("coords").setAttribute("aria-invalid", "true");
-    return;
-  }
+  const ok = parts.length === 2 && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 85 && Math.abs(lon) <= 180;
+  return ok ? [lat, lon] : null;
+}
+function goPoint(lat, lon) {
+  remember(`#${lat},${lon}`);
+  $("coords").value = `${lat}, ${lon}`;
   $("goto-error").hidden = true; $("coords").removeAttribute("aria-invalid");
   $("region").value = "world";
   showWorld({ lat, lon, title: `${lat.toFixed(2)}, ${lon.toFixed(2)}` });
   tick();
+}
+$("goto").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const at = parsePoint($("coords").value);
+  if (at) { goPoint(...at); return; }
+  $("goto-error").textContent = "Type a latitude (-85 to 85) and a longitude (-180 to 180), like 27.6, -82.8";
+  $("goto-error").hidden = false; $("coords").setAttribute("aria-invalid", "true");
 });
 
 function tick() {
@@ -60,6 +73,19 @@ function tick() {
 setInterval(tick, 1000);
 
 // map pointer: drag to pan, wheel to zoom, hover for a tip, click a ship or satellite to pick it
+function nearest(e, radius = 14) {  // a finger is wider than a 3 px dot: take the closest dot within `radius` px
+  const d = e.target.dataset || {};
+  if (d.i !== undefined || d.s !== undefined) return d;
+  const ctm = svg.getScreenCTM();
+  const spots = mode === "world" ? wNodes.map((n, s) => [n.dot, { s }]) : shipNodes.map((n, i) => [n, { i }]);
+  let best = {}, bestD = radius * radius;
+  for (const [node, tag] of spots) {
+    if (node.style.display === "none") continue;
+    const dx = ctm.a * node.cx.baseVal.value + ctm.e - e.clientX, dy = ctm.d * node.cy.baseVal.value + ctm.f - e.clientY;
+    if (dx * dx + dy * dy < bestD) { bestD = dx * dx + dy * dy; best = tag; }
+  }
+  return best;
+}
 function toMap(evt) {
   const pt = new DOMPoint(evt.clientX, evt.clientY).matrixTransform(svg.getScreenCTM().inverse());
   return [pt.x, pt.y];
@@ -77,7 +103,8 @@ svg.addEventListener("pointermove", (e) => {
     if (drag.moved) { vb = { ...vb, x: drag.vb.x - (e.clientX - drag.sx) / ctm.a, y: drag.vb.y - (e.clientY - drag.sy) / ctm.d }; applyView(); }
     return;
   }
-  const d = e.target.dataset || {};
+  const d = nearest(e);
+  svg.classList.toggle("hot", d.i !== undefined || d.s !== undefined);
   if (d.s !== undefined && mode === "world") tip.textContent = W.sats[+d.s].name;
   else if (d.i !== undefined && mode === "region") {
     const s = R.ships[+d.i], speed = `${s[3] === null ? "speed unknown" : s[3] + " kn"}`;
@@ -91,13 +118,13 @@ svg.addEventListener("pointermove", (e) => {
   tip.hidden = false;
 });
 svg.addEventListener("pointerup", (e) => {
-  const wasDrag = drag && drag.moved, d = e.target.dataset || {};
+  const wasDrag = drag && drag.moved, d = nearest(e, e.pointerType === "mouse" ? 8 : 16);
   drag = null; svg.classList.remove("dragging");
   if (wasDrag) return;
   if (mode === "region" && d.i !== undefined) pickShip(+d.i);
   if (mode === "world" && d.s !== undefined) pickWorld({ sat: +d.s });
 });
-svg.addEventListener("pointerleave", () => { tip.hidden = true; });
+svg.addEventListener("pointerleave", () => { tip.hidden = true; svg.classList.remove("hot"); });
 
 // keys: on the map, arrows pan and +/- zoom; elsewhere Left/Right step through the passes; Esc resets
 wrap.addEventListener("keydown", (e) => {
@@ -116,8 +143,7 @@ function stepPass(dir) {
   const at = shownList.findIndex((p) => p.i === current);
   const next = shownList[at < 0 ? (dir > 0 ? 0 : shownList.length - 1) : (at + dir + shownList.length) % shownList.length];
   if (mode === "world") pickWorld(point ? { pass: next.i } : { sat: next.i }); else pickPass(next.i);
-  const btn = $("list").querySelector('[aria-pressed="true"]');
-  if (btn) btn.scrollIntoView({ block: "nearest" });
+  showInList();
 }
 document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || $("viewer").open || (e.target instanceof Element && e.target.closest("input, select, textarea"))) return;
@@ -132,6 +158,11 @@ $("wide").addEventListener("click", () => {
   showWide = !showWide;
   $("wide").setAttribute("aria-pressed", String(showWide));
   pickPass(null);
+});
+$("planes").addEventListener("click", () => {
+  showPlanes = !showPlanes;
+  $("planes").setAttribute("aria-pressed", String(showPlanes));
+  drawRegion();
 });
 $("reach").addEventListener("click", () => {
   showReach = !showReach;
@@ -215,4 +246,9 @@ $("export").addEventListener("click", () => {
 
 $("version").textContent = DATA.version;
 fillSwitcher();
-go(DATA.start);
+let asked = "";  // a shared link: #tampa-gulf or #27.6,-82.8
+try { asked = decodeURIComponent(location.hash.slice(1)); }
+catch (err) { console.warn("Ignoring a damaged link:", location.hash, err); }  // e.g. "#%": open the usual view
+const known = ["world", ...bundled, ...DATA.presets.map((r) => r.key)];
+if (parsePoint(asked)) goPoint(...parsePoint(asked));
+else go(known.includes(asked) ? asked : DATA.start);

@@ -101,7 +101,7 @@ function zoom(factor, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2) {
 // ---- region view: one bundled region, its targets, real pictures and strips ----
 let R = null, view = "past", picked = null, pickedShip = null;
 let passes = [], stripNodes = [], picNodes = [], shipNodes = [], shownList = [];
-let counted = [], NOUN = "ship", NOUN_CAP = "Ship", showWide = false, showReach = false;
+let counted = [], NOUN = "ship", NOUN_CAP = "Ship", showWide = false, showReach = false, showPlanes = true;
 const KIND = { ship: "Ship", point: "Centre point", buoy: "NOAA station", plane: "Aircraft" };
 const KIND_NAME = { radar: "Radar", optical: "Camera", wide: "Wide-view camera", reach: "Commercial radar" };
 const label = (s) => s[6] === "point" ? KIND.point : `${KIND[s[6]] || "Ship"} ${s[6] === "plane" && s[7] ? s[7] : s[0]}`;
@@ -155,6 +155,7 @@ function showRegion(key) {
   $("wide").setAttribute("aria-pressed", String(showWide));
   $("reach").hidden = !passes.some((p) => p.kind === "reach");
   $("reach").setAttribute("aria-pressed", "false");
+  $("planes").hidden = !R.ships.some((s) => s[6] === "plane");
   regionText();
   fitRegion();
   pickPass(null);
@@ -200,6 +201,7 @@ function drawRegion() {
     }
     if (i === pickedShip) cls += " picked";
     shipNodes[i].setAttribute("class", cls);
+    shipNodes[i].style.display = s[6] === "plane" && !showPlanes ? "none" : "";
     moveDot(shipNodes[i], ...shipPos(s));
   });
   const trail = $("g-trail");
@@ -230,10 +232,20 @@ function renderList() {
     const counts = p.when === "past" && (p.status === "imaged" || p.status === "missed")
       ? `${p.in_picture} of ${ships(p.in_strip)} in picture` : `${ships(p.in_strip)} in strip`;
     h("span", { class: "meta num" }, b, `${when(p.t)} UTC · ${p.mode && p.mode !== "-" ? p.mode + " · " : ""}${counts}`);
-    b.addEventListener("click", () => pickPass(p.i === picked ? null : p.i));
+    b.addEventListener("click", () => { pickPass(p.i === picked ? null : p.i); revealMap(); });
   }
 }
 
+function revealMap() {  // one column (phones, small windows): the map sits above the list, so bring it into view
+  if (!matchMedia("(max-width: 1100px)").matches) return;
+  wrap.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+function showInList() {  // keep the picked pass visible by scrolling the list only, never the page
+  const btn = $("list").querySelector('[aria-pressed="true"]');
+  if (!btn) return;
+  const r = btn.getBoundingClientRect(), l = $("list").getBoundingClientRect();
+  if (r.top < l.top || r.bottom > l.bottom) $("list").scrollTop += r.top - l.top - (l.height - r.height) / 2;
+}
 function legendItems(items) {
   const legend = $("legend");
   legend.replaceChildren();
@@ -255,7 +267,7 @@ function renderLegend() {
   if (showReach && view === "next") items.push(["box", "var(--reach)", "Commercial radar reach (potential, not a picture)"]);
   if (view === "past" && R.ships.some(isSilent)) items.push(["ring", "var(--warning)", "AIS silence 2 h+ under a Sentinel-1 picture"]);
   if (R.ships.some((s) => s[6] === "buoy")) items.push(["ring", "var(--buoy)", "NOAA buoy or station (NDBC)"]);
-  if (R.ships.some((s) => s[6] === "plane")) items.push(["ring", "var(--plane)", "Aircraft now (adsb.lol), not counted"]);
+  if (showPlanes && R.ships.some((s) => s[6] === "plane")) items.push(["ring", "var(--plane)", "Aircraft now (adsb.lol), not counted"]);
   legendItems(items);
 }
 
@@ -382,9 +394,8 @@ function regionText() {
     + (next.length ? `Next: ${next[0].sat} at ${when(next[0].t)} UTC over ${ships(next[0].in_strip)}.` : "");
   $("foot-how").textContent = "Strips are where each satellite can look; green outlines are pictures really taken (from the "
     + `ESA, USGS and NASA catalogues), and a ${NOUN} counts only if it sits inside one. `
-    + (R.ships.some((s) => extras(s).at) ? "Past passes are found from each ship's latest position; ships with a logged "
-      + "track (data/ships.jsonl) are then checked where they were at picture time (interpolated track), the rest at "
-      + "their latest position." : "Past passes use each target's latest "
+    + (R.ships.some((s) => extras(s).at) ? "Ships with a logged track (data/ships.jsonl) are checked where they were "
+      + "when each satellite flew over (interpolated track); the rest at their latest position." : "Past passes use each target's latest "
       + "position: reliable for anchored ships and fixed points, rough for moving ones.");
   const stale = !DATA.notice && Date.now() - new Date(DATA.now) > 2 * 3600 * 1000;
   $("notice").textContent = DATA.notice || (stale ? `Built ${R.built}: positions and upcoming passes are out of date. `

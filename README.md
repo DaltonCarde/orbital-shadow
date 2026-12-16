@@ -120,7 +120,7 @@ SENTINEL-1D      2026-12-16 15:32  -          269          -  not in the catalog
 
 ### Ship history and AIS silence
 
-Every live `report` or `webmap` run in the Baltic (and `python -m orbital_shadow.shiplog`) adds the new ship positions to `data/ships.jsonl`, keeping 14 days. Past passes are still found from each ship's latest position, but then each ship is checked against the real picture **where it was when the satellite flew over**, on a straight line between the two positions around that moment (if they are at most 30 minutes apart). A ship that has since sailed out of a pass's strip is not checked for that pass yet. The "Position used" column says which: `interpolated track`, or `latest position` when the log doesn't know.
+Every live `report` or `webmap` run in the Baltic (and `python -m orbital_shadow.shiplog`) adds the new ship positions to `data/ships.jsonl`, keeping 14 days. Past passes then check each ship **where it was when the satellite flew over**, on a straight line between the two positions around that moment (if they are at most 30 minutes apart). That decides both whether the ship was in the strip and whether it was inside the real picture, so a ship that has since sailed away still counts for the passes it was under. The "Position used" column says which: `interpolated track`, or `latest position` when the log doesn't know.
 
 The map also flags **AIS silence**: a ship that sent no position for 2 hours or more *while we kept checking*, during which a real Sentinel-1 radar picture covered its last (or next) known spot. That's labelled "possible dark ship", not proof: ships also go quiet out of receiver range, or with a broken or switched-off transmitter. Open the radar picture and look near its last spot.
 
@@ -138,7 +138,9 @@ The log only grows when you run the tool: nothing runs in the background. Run it
 - **Click a ship** to list every real picture it was in (and which position was used), its logged track as a dashed line, any AIS silence (amber ring), and its next strip.
 - **Quicklooks:** click one to open a large viewer; Previous/Next (or Left/Right) step through every picture piece of that pass.
 - **Export PNG** saves the map as a picture; **Copy summary** copies the headline sentence.
-- **Keys:** on the map, the arrow keys move and + and - zoom; elsewhere, Left and Right step through the passes; Esc clears the selection and resets the zoom. The page fits phone screens too.
+- **Keys:** on the map, the arrow keys move and + and - zoom; elsewhere, Left and Right step through the passes; Esc clears the selection and resets the zoom. The page fits phone screens too: a tap near a ship picks the closest one, and picking a pass scrolls the map into view.
+- **Links:** the address keeps what you're looking at (`map.html#tampa-gulf`, `map.html#27.6,-82.8`), so a reload or a shared link opens the same view.
+- **Aircraft:** the Aircraft button hides or shows them where there are many (Tampa has about 300).
 - **Old data warning:** if the map was built more than 2 hours ago, an amber line says so.
 - **Demo:** `--demo` builds `data/demo_map.html` from `web/demo_snapshot.json`: a saved snapshot from 2026-12-16 with the Baltic (real ship positions and their logged tracks, ship numbers replaced by 1, 2, 3...) and Tampa (NOAA stations and adsb.lol aircraft, numbered A1, A2...), real orbits and real ESA, USGS and NASA pictures. GitHub Actions publishes it to Pages on every push (`.github/workflows/pages.yml`). `--snapshot` refreshes the snapshot from live data.
 
@@ -176,8 +178,8 @@ Radar satellites look sideways, so a ship right under one is **not** in its pict
 - **Real pictures:** the [Copernicus Data Space](https://dataspace.copernicus.eu/) OData catalogue (Sentinel data is free and open; searching and quicklooks need no account) and [Earth Search](https://earth-search.aws.element84.com/v1) for Landsat (USGS data, public domain). Each run sends one search per satellite family and saves the answer for an hour in `data/catalogue/`, so repeat runs ask nothing.
 
 - **Wide-view pictures:** [NASA CMR](https://cmr.earthdata.nasa.gov/search/) (Aqua MODIS `MYD021KM`, NOAA-20 and NOAA-21 VIIRS `VJ102IMG`/`VJ202IMG`) and [NASA Worldview](https://worldview.earthdata.nasa.gov/) links. NASA data is free and open.
-- **Buoys and stations:** NOAA's [National Data Buoy Center](https://www.ndbc.noaa.gov/) list of active stations (US government data, public domain), saved for a day in `data/targets/`.
-- **Aircraft:** [adsb.lol](https://adsb.lol), community-run, data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Keyless use has a small daily limit per computer (shared with any other tool you run, such as Ionosphere-X), so each map build asks once and the answer is reused for 5 minutes. If adsb.lol says no, the map is built without aircraft.
+- **Buoys and stations:** NOAA's [National Data Buoy Center](https://www.ndbc.noaa.gov/) list of active stations (US government data, public domain), saved for a day in `data/targets/`; if NOAA can't be reached, the saved list is used.
+- **Aircraft:** [adsb.lol](https://adsb.lol), community-run, data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Keyless use has a small daily limit per computer (shared with any other tool you run, such as Ionosphere-X), so each map build asks once and the answer is reused for 5 minutes. If adsb.lol says no, the map is built without aircraft and adsb.lol isn't asked again for an hour. The centre sent to adsb.lol is rounded to 0.1 degree (about 11 km), so a point you type is never sent exactly.
 - **Coastline:** [Natural Earth](https://www.naturalearthdata.com/) land (public domain). Baltic: 1:10m, cut to 52-68.5 N, 6-37 E, thinned to about 1 km and rounded to 0.01 degree in `web/land.json` (112 KB). Elsewhere: 1:50m, thinned to about 5 km in `web/land_world.json` (296 KB), cut to the area when a map is built.
 
 Positions come from ship transponders (AIS). Ships can switch them off, and the feed only covers the Baltic around Finland.

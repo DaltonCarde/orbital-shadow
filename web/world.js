@@ -117,7 +117,7 @@ function showWorld(target = null) {
     dot(point.lat, point.lon, 7, { class: "point" }, $("g-trail"));
     predictions = predict(point.lat, point.lon, clock());
   } else predictions = [];
-  $("tabs").hidden = true; $("wide").hidden = true; $("reach").hidden = true;
+  $("tabs").hidden = true; $("wide").hidden = true; $("reach").hidden = true; $("planes").hidden = true;
   $("zfit").textContent = point ? "Fit area" : "Whole world";
   worldText();
   fitWorld();
@@ -221,7 +221,7 @@ function renderWorldList() {
       const at = subAt(p.i, now);
       h("span", { class: "meta num" }, b, at ? `now over ${at[0].toFixed(1)}, ${at[1].toFixed(1)}` : "outside the saved tracks");
     }
-    b.addEventListener("click", () => pickWorld(on ? null : point ? { pass: p.i } : { sat: p.i }));
+    b.addEventListener("click", () => { pickWorld(on ? null : point ? { pass: p.i } : { sat: p.i }); revealMap(); });
   }
 }
 
