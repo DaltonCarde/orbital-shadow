@@ -119,21 +119,21 @@ class Feeds(unittest.TestCase):
 
     def test_fresh_orbits_are_not_downloaded_again(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("SENTINEL-1", "SENTINEL-2", "LANDSAT"):
+            for name in fetch.CELESTRAK_NAMES:
                 (Path(tmp) / f"{name}.json").write_text(json.dumps([S2B]))
             with mock.patch.object(fetch, "get_json", side_effect=AssertionError("downloaded")):
-                self.assertEqual(len(fetch.orbits(Path(tmp))), 3)
+                self.assertEqual(len(fetch.orbits(Path(tmp))), len(fetch.CELESTRAK_NAMES))
 
     def test_failed_refresh_uses_old_copy_without_retrying(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("SENTINEL-1", "SENTINEL-2", "LANDSAT"):
+            for name in fetch.CELESTRAK_NAMES:
                 path = Path(tmp) / f"{name}.json"
                 path.write_text(json.dumps([S2B]))
                 old = time.time() - 3 * 3600
                 os.utime(path, (old, old))
             with mock.patch.object(fetch, "get_json", side_effect=fetch.RateLimited("429")) as get, \
                     mock.patch("sys.stderr"):
-                self.assertEqual(len(fetch.orbits(Path(tmp))), 3)
+                self.assertEqual(len(fetch.orbits(Path(tmp))), len(fetch.CELESTRAK_NAMES))
                 self.assertEqual(get.call_count, 1)  # first failure: nothing more is asked this run
                 fetch.orbits(Path(tmp))
                 self.assertEqual(get.call_count, 1)  # and the next run waits 2 h before asking again

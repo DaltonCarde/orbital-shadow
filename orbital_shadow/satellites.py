@@ -24,6 +24,12 @@ S2 = Sat("optical", 0.0, 145.0, "both", 5.0)
 # OLI camera, 185 km strip. Free Level-2 scenes over Helsinki in 2026 stopped below a 15.4 deg sun.
 LANDSAT = Sat("optical", 0.0, 92.5, "both", 15.0)
 
+# Wide-view imagers: MODIS (2330 km wide, 250 m pixels) and VIIRS (3040 km, 375 m). Most ships are smaller than
+# one pixel, so these show clouds, ice, smoke and big slicks rather than single ships. Their heat bands work at
+# night, so there is no sun limit.
+MODIS = Sat("wide", 0.0, 1165.0, "both", -90.0)
+VIIRS = Sat("wide", 0.0, 1520.0, "both", -90.0)
+
 # Left out: Sentinel-1B failed in 2021, Landsat 7 has retired, and Sentinel-1A took no images
 # over Helsinki or Bornholm in the 30 days to 2026-12-16 (ESA catalogue), so its passes were false alarms.
 SATELLITES = {
@@ -34,5 +40,10 @@ SATELLITES = {
     "SENTINEL-2C": S2,
     "LANDSAT 8": LANDSAT,
     "LANDSAT 9": LANDSAT,
+    # Terra MODIS and Suomi NPP VIIRS are left out: NASA's catalogue had no pictures from them over
+    # Tampa in the 36 h to 2026-12-16 12:00 UTC (Terra is near the end of its life).
+    "AQUA": MODIS,
+    "NOAA 20 (JPSS-1)": VIIRS,
+    "NOAA 21 (JPSS-2)": VIIRS,
 }
-CELESTRAK_NAMES = ["SENTINEL-1", "SENTINEL-2", "LANDSAT"]  # name searches that cover every satellite above
+CELESTRAK_NAMES = ["SENTINEL-1", "SENTINEL-2", "LANDSAT", "AQUA", "NOAA 20", "NOAA 21"]  # name searches that cover every satellite above

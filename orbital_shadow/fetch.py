@@ -17,6 +17,11 @@ CELESTRAK_URL = "https://celestrak.org/NORAD/elements/gp.php?NAME={name}&FORMAT=
 DIGITRAFFIC_URL = "https://meri.digitraffic.fi/api/ais/v1/locations"
 ODATA_URL = "https://catalogue.dataspace.copernicus.eu/odata/v1/Products"
 STAC_URL = "https://earth-search.aws.element84.com/v1/search"
+CMR_URL = "https://cmr.earthdata.nasa.gov/search/granules.json"
+CMR_PAGE = 2000  # CMR's largest page
+# NASA CMR collections (Level-1B swaths, made day and night) for each wide-view family: Aqua MODIS 1 km
+# (its 250 m file is daytime only); NOAA-20 and NOAA-21 VIIRS 375 m.
+CMR_COLLECTIONS = {"MODIS": ("MYD021KM",), "VIIRS": ("VJ102IMG", "VJ202IMG")}
 NDBC_URL = "https://www.ndbc.noaa.gov/activestations.xml"
 ADSB_URL = "https://api.adsb.lol/v2/point/{lat:.3f}/{lon:.3f}/{radius}"
 APP = "orbital-shadow/0.1"  # Digitraffic asks for an app name here, never a person's name or email
@@ -79,7 +84,7 @@ def orbits(cache_dir=CACHE_DIR):
         path = cache_dir / f"{name}.json"
         if not gave_up and older_than(path, ORBIT_MAX_AGE_S):
             try:
-                data = get_json(CELESTRAK_URL.format(name=name))
+                data = get_json(CELESTRAK_URL.format(name=urllib.parse.quote(name)))
                 if not isinstance(data, list) or not data:
                     raise ValueError(f"CelesTrak sent no orbits for {name}")
                 tmp = path.with_suffix(".part")
@@ -179,7 +184,8 @@ def aircraft(box, cache_dir=TARGET_DIR):
 
 def catalogue(family, box, start, end, cache_dir=CATALOGUE_DIR):
     """Raw catalogue records of real pictures of `family` touching `box` (lat min, lat max, lon min, lon max)
-    taken between start and end: Copernicus Data Space for Sentinel, Earth Search for Landsat.
+    taken between start and end: Copernicus Data Space for Sentinel, Earth Search for Landsat, NASA CMR for
+    MODIS and VIIRS.
 
     Both are free and keyless. The same question is answered from a saved copy for an hour.
     """
@@ -191,7 +197,12 @@ def catalogue(family, box, start, end, cache_dir=CATALOGUE_DIR):
     path = cache_dir / f"{key}.json"
     if not older_than(path, CATALOGUE_MAX_AGE_S):
         return json.loads(path.read_text(encoding="utf-8"))
-    records = _landsat(box, start, end) if family == "LANDSAT" else _sentinel(family, box, start, end)
+    if family in CMR_COLLECTIONS:
+        records = [r for name in CMR_COLLECTIONS[family] for r in _cmr(name, box, start, end)]
+    elif family == "LANDSAT":
+        records = _landsat(box, start, end)
+    else:
+        records = _sentinel(family, box, start, end)
     tmp = path.with_suffix(".part")
     tmp.write_text(json.dumps(records), encoding="utf-8")
     tmp.replace(path)
@@ -234,6 +245,19 @@ def _landsat(box, start, end):
             return records
         url, body = nxt["href"], nxt.get("body") if nxt.get("method", "GET") == "POST" else None
     raise ValueError("too many Landsat scenes: ask about a shorter time")
+
+
+def _cmr(short_name, box, start, end):
+    lat0, lat1, lon0, lon1 = box
+    params = {"short_name": short_name, "bounding_box": f"{lon0},{lat0},{lon1},{lat1}", "page_size": CMR_PAGE,
+              "temporal": f"{start:%Y-%m-%dT%H:%M:%SZ},{end:%Y-%m-%dT%H:%M:%SZ}", "sort_key": "start_date"}
+    page = get_json(f"{CMR_URL}?{urllib.parse.urlencode(params)}", {"Accept-Encoding": "gzip"})
+    entries = page.get("feed", {}).get("entry") if isinstance(page, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError("NASA CMR sent an answer in an unexpected shape")
+    if len(entries) >= CMR_PAGE:
+        raise ValueError("over 2000 NASA pictures: ask about a shorter time or a smaller area")
+    return entries
 
 
 def save_preview(url, stem):

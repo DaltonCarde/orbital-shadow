@@ -81,17 +81,18 @@ def print_links(product, save_previews):
                 print(f"    saved:     {path}")
             except (*fetch.NETWORK_ERRORS, ValueError) as err:  # one missing preview shouldn't stop the report
                 print(f"    not saved: {err}", file=sys.stderr)
-    label = "USGS:     " if product.kind == "L2" else "browser:  "
+    family = catalogue.family_of(product.satellite)
+    label = "USGS:     " if family == "LANDSAT" else "Worldview:" if family in ("MODIS", "VIIRS") else "browser:  "
     if product.link:
         print(f"    {label} {product.link}")
 
 
 def print_past(checks, hours, save_previews):
     print(f"\nPast {hours} h: was a picture really taken? (UTC; checked against the real catalogues)")
-    print(f"{'Satellite':12} {'Time (UTC)':17} {'Mode':5} {'In strip':>8} {'In picture':>10}  Result")
+    print(f"{'Satellite':16} {'Time (UTC)':17} {'Mode':5} {'In strip':>8} {'In picture':>10}  Result")
     for p, result in checks:
         inside = len(result.in_picture) if result.status in ("imaged", "missed") else "-"
-        print(f"{p.satellite:12} {p.time:%Y-%m-%d %H:%M}  {catalogue.modes(result):5} {len(p.ships):>8} "
+        print(f"{p.satellite:16} {p.time:%Y-%m-%d %H:%M}  {catalogue.modes(result):5} {len(p.ships):>8} "
               f"{inside:>10}  {RESULT[result.status]}")
         print_links(catalogue.best(result), save_previews)
     if not checks:
@@ -106,10 +107,10 @@ def print_past(checks, hours, save_previews):
 def print_ship_past(checks, ship, hours, save_previews):
     print_ship_header(ship)
     print(f"Past {hours} h (UTC)")
-    print(f"{'Satellite':12} {'Time (UTC)':17} {'Mode':5} Result")
+    print(f"{'Satellite':16} {'Time (UTC)':17} {'Mode':5} Result")
     for p, result in checks:
         _, when, _ = p.ships[0]
-        print(f"{p.satellite:12} {when:%Y-%m-%d %H:%M}  {catalogue.modes(result):5} {SHIP_RESULT[result.status]}")
+        print(f"{p.satellite:16} {when:%Y-%m-%d %H:%M}  {catalogue.modes(result):5} {SHIP_RESULT[result.status]}")
         print_links(result.in_picture.get(ship["mmsi"]), save_previews)
     if not checks:
         print("(no pass covered this ship in this window)")
@@ -133,7 +134,7 @@ def print_area(ships, now, region):
 
 def print_passes(found, now, hours):
     print(f"\nNext {hours} h of passes (UTC; time = closest to the middle of the area)")
-    print(f"{'Satellite':12} {'Time (UTC)':17} {'Kind':8} {'Ships covered':>13}  Notes")
+    print(f"{'Satellite':16} {'Time (UTC)':17} {'Kind':8} {'Ships covered':>13}  Notes")
     for p in found:
         notes = []
         if p.dark:
@@ -141,7 +142,7 @@ def print_passes(found, now, hours):
         if abs((p.time - now).total_seconds()) <= NOW_WINDOW_S:
             notes.append("OVERHEAD NOW")
         kind = SATELLITES[p.satellite].kind
-        print(f"{p.satellite:12} {p.time:%Y-%m-%d %H:%M}  {kind:8} {len(p.ships):>13}  {', '.join(notes)}")
+        print(f"{p.satellite:16} {p.time:%Y-%m-%d %H:%M}  {kind:8} {len(p.ships):>13}  {', '.join(notes)}")
     if not found:
         print("(no passes cover these ships in this window)")
 
@@ -154,15 +155,15 @@ def print_ship_header(ship):
 
 def print_ship(found, ship):
     print_ship_header(ship)
-    print(f"{'Satellite':12} {'Time (UTC)':17} {'Sideways':>9}")
+    print(f"{'Satellite':16} {'Time (UTC)':17} {'Sideways':>9}")
     seen = set()
     for p in found:
         for _, when, sideways in p.ships:
             if p.satellite not in seen:
                 seen.add(p.satellite)
-                print(f"{p.satellite:12} {when:%Y-%m-%d %H:%M}  {sideways:>6.0f} km")
+                print(f"{p.satellite:16} {when:%Y-%m-%d %H:%M}  {sideways:>6.0f} km")
     for name in sorted(set(SATELLITES) - seen):
-        print(f"{name:12} no pass covers it in this window (cameras need enough sun)")
+        print(f"{name:16} no pass covers it in this window (cameras need enough sun)")
 
 
 def main(argv=None):

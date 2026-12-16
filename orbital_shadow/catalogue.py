@@ -14,15 +14,22 @@ Product = namedtuple("Product", "satellite group start name kind mode footprint 
 # none (nothing taken), pending (too recent: the catalogue may not have it yet).
 Check = namedtuple("Check", "status pictures in_picture")  # in_picture: {mmsi: Product holding that ship}
 
-FAMILIES = ("SENTINEL-1", "SENTINEL-2", "LANDSAT")
+FAMILIES = ("SENTINEL-1", "SENTINEL-2", "LANDSAT", "MODIS", "VIIRS")
+# NASA file name start -> satellite, family, NASA Worldview true-colour layer (Worldview needs no login).
+CMR = {"MYD": ("AQUA", "MODIS", "MODIS_Aqua_CorrectedReflectance_TrueColor"),
+       "VJ1": ("NOAA 20 (JPSS-1)", "VIIRS", "VIIRS_NOAA20_CorrectedReflectance_TrueColor"),
+       "VJ2": ("NOAA 21 (JPSS-2)", "VIIRS", "VIIRS_NOAA21_CorrectedReflectance_TrueColor")}
+WORLDVIEW = "https://worldview.earthdata.nasa.gov/?v={lon0:.2f},{lat0:.2f},{lon1:.2f},{lat1:.2f}" \
+            "&t={start:%Y-%m-%d-T%H:%M:%S}Z&l={layer},Coastlines_15m"
 # Passes of one satellite are 100 min apart, so a wide window can't pick up the wrong pass. It reaches far
 # back because a Sentinel-2 file carries its datatake's start time: minutes before the Baltic, 9 min before
 # Hormuz (2026-12-13), and longer datatakes start earlier still. Half an orbit is the safe limit.
 MATCH_BEFORE = timedelta(minutes=45)
 MATCH = timedelta(minutes=10)
 # How long after a pass its pictures may still be missing. Checked 2026-12-16: Sentinel-1 about 1 h,
-# Sentinel-2 L1C 2-3 h, Landsat Level-2 about 11 days.
-PUBLISH_WAIT = {"SENTINEL-1": timedelta(hours=3), "SENTINEL-2": timedelta(hours=12), "LANDSAT": timedelta(days=14)}
+# Sentinel-2 L1C 2-3 h, Landsat Level-2 about 11 days, NOAA-21 VIIRS about 5 h.
+PUBLISH_WAIT = {"SENTINEL-1": timedelta(hours=3), "SENTINEL-2": timedelta(hours=12), "LANDSAT": timedelta(days=14),
+                "MODIS": timedelta(hours=8), "VIIRS": timedelta(hours=8)}
 BROWSER = "https://browser.dataspace.copernicus.eu/?zoom=8&lat={lat:.3f}&lng={lon:.3f}&datasetId={dataset}" \
           "&fromTime={start:%Y-%m-%dT%H:%M:%S}.000Z&toTime={end:%Y-%m-%dT%H:%M:%S}.000Z"
 POLARISATION = {"SSV": "VV", "SDV": "VVVH", "SSH": "HH", "SDH": "HHHV"}  # Copernicus Browser layer names
@@ -33,7 +40,8 @@ S2_NAME = re.compile(r"^S2([A-Z])_MSI(L1C|L2A)_(\d{8}T\d{6})_")
 
 
 def family_of(satellite):
-    return next(f for f in FAMILIES if satellite.startswith(f))
+    wide = next((family for sat, family, _ in CMR.values() if sat == satellite), None)
+    return wide or next(f for f in FAMILIES if satellite.startswith(f))
 
 
 def parse_time(text):
@@ -57,6 +65,22 @@ def products(family, records, watched):
     out = []
     for r in records:
         try:
+            if family in ("MODIS", "VIIRS"):
+                name = r["producer_granule_id"]
+                if name[:3] not in CMR or CMR[name[:3]][1] != family:
+                    continue  # not one of the watched satellites, or another family's file
+                satellite, _, layer = CMR[name[:3]]
+                start, footprint = parse_time(r["time_start"]), cmr_footprint(r)
+                if any(x.satellite == satellite and x.start == start for x in out):
+                    continue  # NASA lists some files twice (two processing versions): one is enough
+                ring = footprint["coordinates"][0]
+                lons, lats = [p[0] for p in ring], [p[1] for p in ring]  # Worldview opens on the whole picture
+                link = WORLDVIEW.format(lon0=min(lons), lat0=min(lats), lon1=max(lons), lat1=max(lats), start=start,
+                                        layer=layer)
+                # kind: DAY or NIGHT (a night true-colour view is dark; the heat bands still see)
+                out.append(Product(satellite, name, start, name, (r.get("day_night_flag") or "-").upper(), None,
+                                   footprint, None, link))
+                continue
             if family == "LANDSAT":
                 p = r["properties"]
                 satellite = p["platform"].upper().replace("-", " ")  # landsat-8 -> LANDSAT 8
@@ -83,6 +107,15 @@ def products(family, records, watched):
             out.append(Product(f"SENTINEL-2{letter}", datatake, start, name, level, None, footprint, quicklook, link))
         # Other names (auxiliary files, other missions' formats) are not pictures, so they are left out.
     return [p for p in out if p.satellite in watched]
+
+
+def cmr_footprint(record):
+    """NASA CMR outline ("lat lon lat lon ..." polygon, or "south west north east" box) as a GeoJSON Polygon."""
+    if record.get("polygons"):
+        v = [float(x) for x in record["polygons"][0][0].split()]
+        return {"type": "Polygon", "coordinates": [[[v[i + 1], v[i]] for i in range(0, len(v), 2)]]}
+    s, w, n, e = (float(x) for x in record["boxes"][0].split())
+    return {"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}
 
 
 def pictures(found):

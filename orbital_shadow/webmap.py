@@ -24,7 +24,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 MAP_FILE, DEMO_FILE, SNAPSHOT_FILE = "map.html", "demo_map.html", "demo_snapshot.json"
 PAST_HOURS, NEXT_HOURS = 48, 24
 STRIP_HALF_S, STRIP_STEP_S = 360, 20  # draw each strip 6 min either side of the pass: ~2600 km, past the map's edges
-SHOWN_KINDS = ("GRD", "L1C", "L2")  # one file per picture piece is enough to draw; the others share its outline
+SHOWN_KINDS = ("GRD", "L1C", "L2", "DAY", "NIGHT", "BOTH", "-")  # one file per picture piece is enough to draw; the others share its outline
 LAND_MARGIN_KM = 1500  # coastline drawn this far past the region, so zooming out still shows land
 DEMO_NOTICE = ("Demo: a saved snapshot from {when} UTC. Real ship positions (Digitraffic, CC BY 4.0) with "
                "made-up ship numbers, real orbits, and real ESA pictures.")
@@ -158,6 +158,9 @@ def render(data, land, template):
 
 def trim(record):
     """Only the catalogue fields the map reads (the full records carry checksums and storage paths)."""
+    if "producer_granule_id" in record:  # NASA CMR
+        return {k: record[k] for k in ("producer_granule_id", "time_start", "day_night_flag", "polygons", "boxes")
+                if k in record}
     if "Name" not in record:
         return record  # Landsat records are already small
     return {"Name": record["Name"], "ContentDate": {"Start": record["ContentDate"]["Start"]},
@@ -175,7 +178,7 @@ def snapshot(now):
     keep = {}
     for family, rows in raw.items():
         names = {x.name for x in catalogue.products(family, rows, SATELLITES) if x.kind in SHOWN_KINDS}
-        keep[family] = [trim(r) for r in rows if (r.get("Name") or r.get("id")) in names]
+        keep[family] = [trim(r) for r in rows if (r.get("Name") or r.get("producer_granule_id") or r.get("id")) in names]
     return {"now": f"{now:%Y-%m-%dT%H:%M:%SZ}",
             "ships": [[n, round(s["lat"], 4), round(s["lon"], 4), s["sog"]] for n, s in enumerate(ships, 1)],
             "orbits": records, "catalogue": keep}

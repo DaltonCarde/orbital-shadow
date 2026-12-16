@@ -12,7 +12,7 @@ That answers questions people tracking ships ask every day: *"Is there a free ra
 
 ![OrbitalShadow map: Baltic ships, a Sentinel-1 radar strip in orange, and the real picture outlines inside it, with only the ships inside those outlines in green](docs/demo.jpg)
 
-*The demo map (`python -m orbital_shadow.webmap --demo`). The orange band is where Sentinel-1D **could** look on 16 Dec at 04:16 UTC. Its strip covered 137 ships, but ESA's real IW picture (the outlined slices) is narrower, so only 67 ships (green) were really photographed.*
+*The demo map (`python -m orbital_shadow.webmap --demo`). The orange band is where Sentinel-1D **could** look on 16 Dec at 04:16 UTC. Its strip covered 133 ships, but ESA's real IW picture (the outlined slices) is narrower, so only 69 ships (green) were really photographed.*
 
 **[Try the demo map in your browser](https://daltoncarde.github.io/orbital-shadow/)**: nothing to install. (The link works once the repository is on GitHub with Pages turned on.)
 
@@ -60,10 +60,10 @@ python -m venv .venv
 Example output:
 
 ```
-Satellite    Time (UTC)        Kind     Ships covered  Notes
-SENTINEL-2A  2026-12-16 09:43  optical            385  13 with too little sun
-SENTINEL-1D  2026-12-16 15:32  radar              269
-SENTINEL-1C  2026-12-16 16:20  radar              306
+Satellite        Time (UTC)        Kind     Ships covered  Notes
+SENTINEL-2A      2026-12-16 09:43  optical            385  13 with too little sun
+SENTINEL-1D      2026-12-16 15:32  radar              269
+SENTINEL-1C      2026-12-16 16:20  radar              306
 ```
 
 ### Anywhere on Earth: `--region` and `--lat/--lon`
@@ -84,16 +84,24 @@ Only the Baltic has a free ship feed that needs no key. Elsewhere the passes are
 
 Outside the Baltic, the map also draws live aircraft from adsb.lol (purple rings). They are **never counted**: a plane flies about 15 km a minute, so where it is now says nothing about a picture taken hours ago, or one taken hours from now. They show what is in the air under a strip that is overhead right now. The map draws the coastline from Natural Earth's 1:50m world file, cut to about 1500 km around the area.
 
+### Wide-view satellites: MODIS and VIIRS
+
+NASA's Aqua (MODIS) and NOAA-20 and NOAA-21 (VIIRS) see a strip 2300-3000 km wide, so each covers any spot on Earth about twice a day. They are checked against [NASA CMR](https://cmr.earthdata.nasa.gov/search/), NASA's free, keyless catalogue, and each real picture gets a link to [NASA Worldview](https://worldview.earthdata.nasa.gov/), which opens the true-colour view of that moment with no login.
+
+Their pixels are 375 m (VIIRS) to 1 km (MODIS) wide, so most ships are smaller than one pixel. They show clouds, sea ice, smoke and big slicks, which tells you whether a sharp Sentinel or Landsat picture had a chance. So the map's headline counts only the sharp pictures, and its "Wide view" button adds the MODIS/VIIRS passes to the list. Their heat bands work at night, so night passes count too (a night true-colour view in Worldview is dark).
+
+Left out: Terra (MODIS) and Suomi NPP (VIIRS). NASA's catalogue had no pictures from either over Tampa in the 36 hours to 2026-12-16 12:00 UTC.
+
 ### Looking back: `--past`
 
 ```
-Satellite    Time (UTC)        Mode  In strip In picture  Result
-SENTINEL-1D  2026-12-15 16:29  IW         141        129  imaged
+Satellite        Time (UTC)        Mode  In strip In picture  Result
+SENTINEL-1D      2026-12-15 16:29  IW         141        129  imaged
     quicklook: https://catalogue.dataspace.copernicus.eu/odata/v1/Assets(114dde49-...)/$value
     browser:   https://browser.dataspace.copernicus.eu/?zoom=8&lat=59.504&lng=17.674&datasetId=S1_CDAS_IW_VVVH&...
-SENTINEL-2B  2026-12-15 10:03  -          291        291  imaged
-SENTINEL-2C  2026-12-16 10:23  -           84          0  picture taken, ships outside it
-SENTINEL-1D  2026-12-16 15:32  -          269          -  not in the catalogue yet (too recent)
+SENTINEL-2B      2026-12-15 10:03  -          291        291  imaged
+SENTINEL-2C      2026-12-16 10:23  -           84          0  picture taken, ships outside it
+SENTINEL-1D      2026-12-16 15:32  -          269          -  not in the catalogue yet (too recent)
 ```
 
 - **In strip:** ships the prediction put inside the picture strip.
@@ -146,6 +154,7 @@ Radar satellites look sideways, so a ship right under one is **not** in its pict
 - **Orbits:** [CelesTrak](https://celestrak.org/) general perturbations data. CelesTrak updates every 2 hours and blocks IPs that download more often or keep hitting errors, so orbits are saved in `data/orbits/`. After one failed download the tool leaves CelesTrak alone for 2 hours and uses the saved copy.
 - **Real pictures:** the [Copernicus Data Space](https://dataspace.copernicus.eu/) OData catalogue (Sentinel data is free and open; searching and quicklooks need no account) and [Earth Search](https://earth-search.aws.element84.com/v1) for Landsat (USGS data, public domain). Each run sends one search per satellite family and saves the answer for an hour in `data/catalogue/`, so repeat runs ask nothing.
 
+- **Wide-view pictures:** [NASA CMR](https://cmr.earthdata.nasa.gov/search/) (Aqua MODIS `MYD021KM`, NOAA-20 and NOAA-21 VIIRS `VJ102IMG`/`VJ202IMG`) and [NASA Worldview](https://worldview.earthdata.nasa.gov/) links. NASA data is free and open.
 - **Buoys and stations:** NOAA's [National Data Buoy Center](https://www.ndbc.noaa.gov/) list of active stations (US government data, public domain), saved for a day in `data/targets/`.
 - **Aircraft:** [adsb.lol](https://adsb.lol), community-run, data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Keyless use has a small daily limit per computer (shared with any other tool you run, such as Ionosphere-X), so each map build asks once and the answer is reused for 5 minutes. If adsb.lol says no, the map is built without aircraft.
 - **Coastline:** [Natural Earth](https://www.naturalearthdata.com/) land (public domain). Baltic: 1:10m, cut to 52-68.5 N, 6-37 E, thinned to about 1 km and rounded to 0.01 degree in `web/land.json` (112 KB). Elsewhere: 1:50m, thinned to about 5 km in `web/land_world.json` (296 KB), cut to the area when a map is built.

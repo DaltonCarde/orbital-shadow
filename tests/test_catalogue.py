@@ -1,6 +1,7 @@
 """Offline tests for Phase 2 (no network): reading catalogue answers, matching passes, outlines, caching.
 
-The samples in tests/samples are small cuts of real answers from the Copernicus catalogue and Earth Search.
+The samples in tests/samples are small cuts of real answers from the Copernicus catalogue, Earth Search and
+NASA CMR (cmr.json also has a made-up duplicate, a box-shaped Aqua file and an unwatched Suomi NPP file).
 """
 import io
 import json
@@ -60,6 +61,19 @@ class Reading(unittest.TestCase):
         for r in records:
             r["Name"] = "S1A" + r["Name"][3:]  # Sentinel-1A is not watched
         self.assertEqual(catalogue.products("SENTINEL-1", records, SATELLITES), [])
+
+    def test_nasa_files_become_pictures_with_worldview_links(self):
+        rows = json.loads((SAMPLES / "cmr.json").read_text())["feed"]["entry"]
+        found = catalogue.products("VIIRS", rows, SATELLITES) + catalogue.products("MODIS", rows, SATELLITES)
+        self.assertEqual([p.satellite for p in found], ["NOAA 21 (JPSS-2)", "NOAA 21 (JPSS-2)", "AQUA"])  # 1 duplicate, NPP out
+        viirs, _, aqua = found
+        self.assertEqual(viirs.kind, "NIGHT")
+        self.assertTrue(viirs.link.startswith("https://worldview.earthdata.nasa.gov/?v="))
+        self.assertIn("&t=2026-12-15-T06:42:00Z&l=VIIRS_NOAA21_CorrectedReflectance_TrueColor", viirs.link)
+        self.assertTrue(catalogue.inside(27.5, -83.5, viirs.footprint))  # off Tampa, inside the night swath
+        self.assertTrue(catalogue.inside(27.5, -83.5, aqua.footprint))  # box-shaped outline
+        self.assertEqual([catalogue.family_of(s) for s in ("AQUA", "NOAA 20 (JPSS-1)", "SENTINEL-2A")],
+                         ["MODIS", "VIIRS", "SENTINEL-2"])
 
     def test_bad_record_is_an_error(self):
         with self.assertRaises(ValueError):
@@ -152,6 +166,19 @@ class Caching(unittest.TestCase):
             records = fetch.catalogue("LANDSAT", *self.ARGS[1:], cache_dir=Path(tmp))
         self.assertEqual([r["id"] for r in records], ["a", "b"])
         self.assertEqual(get.call_args.kwargs["body"], {"next": "token"})
+
+    def test_nasa_collections_are_asked_one_by_one(self):
+        page = json.loads((SAMPLES / "cmr.json").read_text())
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fetch, "get_json", return_value=page) as get:
+            records = fetch.catalogue("VIIRS", *self.ARGS[1:], cache_dir=Path(tmp))
+        asked = [unquote(c.args[0]) for c in get.call_args_list]
+        self.assertEqual([("short_name=VJ102IMG" in a, "short_name=VJ202IMG" in a) for a in asked], [(True, False), (False, True)])
+        self.assertIn("bounding_box=24,59,26,61", asked[0])
+        self.assertEqual(len(records), 2 * len(page["feed"]["entry"]))
+        full = {"feed": {"entry": [{}] * fetch.CMR_PAGE}}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fetch, "get_json", return_value=full):
+            with self.assertRaises(ValueError):
+                fetch.catalogue("MODIS", *self.ARGS[1:], cache_dir=Path(tmp))
 
     def test_bad_answer_is_an_error_and_not_saved(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fetch, "get_json", return_value={"oops": 1}):
