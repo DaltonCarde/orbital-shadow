@@ -3,11 +3,13 @@
     python -m orbital_shadow.webmap              data/map.html from live data (ships now, last 48 h, next 24 h)
     python -m orbital_shadow.webmap --region panama           data/map-panama.html
     python -m orbital_shadow.webmap --lat 27.6 --lon -82.8    data/map-custom.html, around any point
+    python -m orbital_shadow.webmap --regions tampa-gulf,english-channel   bundle more regions in one page
     python -m orbital_shadow.webmap --demo       data/demo_map.html from the saved snapshot (no internet)
     python -m orbital_shadow.webmap --snapshot   maintainers: refresh web/demo_snapshot.json from live data
 
-The page itself needs no server, map tiles or outside scripts. Only the quicklook pictures and the
-Copernicus Browser links reach the internet, and only when you open them.
+Every page also has a World view: each satellite's ground track for the next 24 h, worked out here and moved
+by the viewer's clock, and passes predicted over any point typed in. The page itself needs no server, map tiles
+or outside scripts. Only the quicklook pictures and the catalogue links reach the internet, and only when opened.
 """
 import argparse
 import json
@@ -17,17 +19,22 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from orbital_shadow import catalogue, fetch, geo, passes, regions, report
+from orbital_shadow import __version__, catalogue, fetch, geo, passes, regions, report, shiplog
 from orbital_shadow.satellites import COMMERCIAL_NAMES, REACH, SATELLITES
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 MAP_FILE, DEMO_FILE, SNAPSHOT_FILE = "map.html", "demo_map.html", "demo_snapshot.json"
+PAGE_PARTS = {"/*STYLE*/": ("style.css",), "/*APP*/": ("app.js", "world.js", "main.js")}  # joined into one file
+DEMO_REGIONS = ("baltic", "tampa-gulf")
+WORLD_BEFORE_S, WORLD_AFTER_S, WORLD_STEP_S = 3600, 24 * 3600, 60  # world tracks: an hour back, a day ahead
+TRAIL_POINTS = 40  # most points kept of a ship's logged track on the map
 PAST_HOURS, NEXT_HOURS = 48, 24
 STRIP_HALF_S, STRIP_STEP_S = 360, 20  # draw each strip 6 min either side of the pass: ~2600 km, past the map's edges
 SHOWN_KINDS = ("GRD", "L1C", "L2", "DAY", "NIGHT", "BOTH", "-")  # one file per picture piece is enough to draw; the others share its outline
 LAND_MARGIN_KM = 1500  # coastline drawn this far past the region, so zooming out still shows land
-DEMO_NOTICE = ("Demo: a saved snapshot from {when} UTC. Real ship positions (Digitraffic, CC BY 4.0) with "
-               "made-up ship numbers, real orbits, and real ESA pictures.")
+DEMO_NOTICE = ("Demo: a saved snapshot from {when} UTC. Real ship positions and tracks (Digitraffic, CC BY 4.0) "
+               "with made-up ship numbers, real NOAA stations and aircraft (adsb.lol, ODbL), real orbits and real "
+               "ESA, USGS and NASA pictures.")
 
 
 def strip(sat, subpoint, middle):
@@ -71,14 +78,17 @@ def pass_entry(p, sat_math, when, result=None, now=None, catalog=SATELLITES):
 
 
 def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None, region=regions.REGIONS["baltic"],
-          commercial_records=()):
-    """Everything the page draws, as plain lists and dicts. `ids` replaces MMSIs (the demo uses made-up ones).
-    `commercial_records` (orbits of ICEYE, Capella, Umbra) add upcoming reach strips: potential coverage only."""
+          commercial_records=(), history=None):
+    """Everything the page draws for one region, as plain lists and dicts. `ids` replaces MMSIs.
+    `commercial_records` (orbits of ICEYE, Capella, Umbra) add upcoming reach strips: potential coverage only.
+    `history` is shiplog.tracks() of the ship log: past pictures are then checked where each ship really was."""
+    known, poll_times = history or ({}, [])
+    where = (lambda ship, t: shiplog.position_at(known.get(ship["mmsi"]), t.timestamp())) if known else None
     sat_math = {name: passes.subpoint_of(s) for name, s in passes.load(orbit_records, SATELLITES).items()}
     # Aircraft fly about 15 km a minute: where one is now says nothing about a pass hours away, so they are
     # drawn for context (under a strip overhead now, say) but never counted.
     still = [s for s in ships if s.get("kind") != "plane"]
-    past = report.past_checks(still, now, PAST_HOURS, orbit_records, catalogue_records)
+    past = report.past_checks(still, now, PAST_HOURS, orbit_records, catalogue_records, where)
     upcoming = [p for p in report.all_passes(still, now, NEXT_HOURS, orbit_records) if p.ships]
     entries = [pass_entry(p, sat_math, "past", result) for p, result in past]
     entries += [pass_entry(p, sat_math, "next", now=now) for p in upcoming]
@@ -97,6 +107,7 @@ def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None, r
         for s, _, _ in p.ships:
             strip_passes.setdefault(s["mmsi"], []).append(n)
     ids = ids or {s["mmsi"]: s["mmsi"] for s in ships}
+    told = ship_history(ships, known, poll_times, past, now)
     return {
         "built": f"{now:%Y-%m-%d %H:%M} UTC",
         "region": region.title,
@@ -107,12 +118,78 @@ def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None, r
         "next_hours": NEXT_HOURS,
         "box": report.box_around(still),
         # [id, lat, lon, speed in knots (null = unknown), passes it was in the picture on, passes whose strip
-        #  covered it, kind (ship / buoy / plane / point), name (null = none)]
+        #  covered it, kind (ship / buoy / plane / point), name (null = none), history (null = none logged:
+        #  {"track": [[minutes ago, lat, lon]...], "at": {pass: [lat, lon] at picture time}, "gaps": [[from, to
+        #  or null if still silent, [Sentinel-1 passes whose picture covered it]]]})]
         "ships": [[ids[s["mmsi"]], round(s["lat"], 4), round(s["lon"], 4), speed(s),
-                   pictured.get(s["mmsi"], []), strip_passes.get(s["mmsi"], []), s.get("kind", "ship"), s.get("name")]
+                   pictured.get(s["mmsi"], []), strip_passes.get(s["mmsi"], []), s.get("kind", "ship"), s.get("name"),
+                   told.get(s["mmsi"])]
                   for s in ships],
         "passes": entries,
     }
+
+
+def iso(t):
+    return f"{datetime.fromtimestamp(t, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+
+
+def ship_history(ships, known, poll_times, past, now):
+    """What the ship log adds per ship: its recent track, where it was at each past picture, and AIS silences
+    (2 h+ with no position while we kept checking) during which a real Sentinel-1 picture covered it."""
+    out = {}
+    start = now.timestamp() - PAST_HOURS * 3600
+    for n, (p, _) in enumerate(past):
+        for ship, when, _ in p.ships:
+            pos = shiplog.position_at(known.get(ship["mmsi"]), when.timestamp())
+            if pos:
+                out.setdefault(ship["mmsi"], {}).setdefault("at", {})[n] = list(pos)
+    radar = [(n, x) for n, (p, result) in enumerate(past) if p.satellite.startswith("SENTINEL-1") for x in result.pictures]
+    for s in ships:
+        track = known.get(s["mmsi"])
+        if not track:
+            continue
+        recent = [f for f in track if f[0] >= start]
+        if len(recent) > 1:
+            keep = recent[:: math.ceil(len(recent) / (TRAIL_POINTS - 1))]  # evenly spread, at most TRAIL_POINTS - 1
+            keep += [recent[-1]] if keep[-1] != recent[-1] else []  # always end the trail at the latest fix
+            out.setdefault(s["mmsi"], {})["track"] = [[round((now.timestamp() - t) / 60), round(lat, 4), round(lon, 4)]
+                                              for t, lat, lon in keep]
+        gaps = []
+        for a, b in shiplog.silences(track, poll_times):
+            t1 = b[0] if b else poll_times[-1]
+            if t1 < start:
+                continue
+            spots = [a] + ([b] if b else [])
+            covered = sorted({n for n, x in radar if a[0] <= x.start.timestamp() <= t1
+                              and any(catalogue.inside(lat, lon, x.footprint) for _, lat, lon in spots)})
+            if covered:
+                gaps.append([iso(a[0]), iso(b[0]) if b else None, covered])
+        if gaps:
+            out.setdefault(s["mmsi"], {})["gaps"] = gaps
+    return out
+
+
+def world_tracks(orbit_records, now):
+    """Every watched satellite's ground track, one point a minute from an hour ago to a day ahead."""
+    t0 = now - timedelta(seconds=WORLD_BEFORE_S)
+    steps = (WORLD_BEFORE_S + WORLD_AFTER_S) // WORLD_STEP_S + 1
+    sats = []
+    for name, satrec in sorted(passes.load(orbit_records, SATELLITES).items()):
+        at, sat = passes.subpoint_of(satrec), SATELLITES[name]
+        track = [at(t0 + timedelta(seconds=i * WORLD_STEP_S)) for i in range(steps)]
+        sats.append({"name": name, "kind": sat.kind, "near": round(sat.near_km), "far": round(sat.far_km),
+                     "side": sat.side, "min_sun": sat.min_sun_deg,
+                     "track": [[round(lat, 2), round(lon, 2)] for lat, lon in track]})
+    if not sats:
+        raise ValueError("no orbits for any watched satellite")
+    return {"t0": f"{t0:%Y-%m-%dT%H:%M:%SZ}", "step": WORLD_STEP_S, "sats": sats}
+
+
+def bundle(region_data, orbit_records, now, start, notice=None):
+    """The whole page: the world view plus each region's data, opening on `start`."""
+    return {"version": __version__, "built": f"{now:%Y-%m-%d %H:%M} UTC", "now": f"{now:%Y-%m-%dT%H:%M:%SZ}",
+            "notice": notice, "start": start, "world": world_tracks(orbit_records, now), "regions": region_data,
+            "presets": [{"key": r.name, "title": r.title, "box": r.box} for r in regions.REGIONS.values()]}
 
 
 def clip(ring, box):
@@ -147,6 +224,24 @@ def land_for(region, web_dir=WEB_DIR):
     return [r for r in rings if len(r) >= 3]
 
 
+def page_land(keys, web_dir=WEB_DIR):
+    """The world coastline (world view and most regions), plus the sharper Baltic one when it is bundled."""
+    land = {"world": json.loads((web_dir / "land_world.json").read_text(encoding="utf-8"))}
+    if "baltic" in keys:
+        land["baltic"] = land_for(regions.REGIONS["baltic"], web_dir)
+    return land
+
+
+def page_template(web_dir=WEB_DIR):
+    """web/template.html with style.css and the scripts put inside it: the map stays one offline file."""
+    html = (web_dir / "template.html").read_text(encoding="utf-8")
+    for marker, names in PAGE_PARTS.items():
+        if html.count(marker) != 1:
+            raise ValueError(f"map template must contain {marker} exactly once")
+        html = html.replace(marker, "\n".join((web_dir / n).read_text(encoding="utf-8") for n in names))
+    return html
+
+
 def speed(target):
     sog = target["sog"]
     if sog is None or (target.get("kind", "ship") == "ship" and sog >= 102.2):  # AIS 102.3 = not available
@@ -160,6 +255,7 @@ def _js(value):
 
 
 def render(data, land, template):
+    """The page: `template` (page_template()) with the data and coastlines put in."""
     for marker in ("/*DATA*/null", "/*LAND*/null"):
         if template.count(marker) != 1:
             raise ValueError(f"map template must contain {marker} exactly once")
@@ -179,50 +275,96 @@ def trim(record):
                        for a in record.get("Assets") or [] if a.get("Type") == "QUICKLOOK"]}
 
 
-def snapshot(now):
-    """Live inputs for the demo, trimmed: ship numbers replaced, only drawable catalogue files kept."""
-    ships = fetch.ships()
-    records = [r for r in fetch.orbits() if r.get("OBJECT_NAME") in SATELLITES]
-    found = [p for p in report.all_passes(ships, now - timedelta(hours=PAST_HOURS), PAST_HOURS, records) if p.ships]
-    raw = report.catalogue_records(ships, now, PAST_HOURS, sorted({catalogue.family_of(p.satellite) for p in found}))
+def _catalogue_for(targets, records, now):
+    """The catalogue answers past passes over `targets` need, trimmed to the files the map draws."""
+    found = [p for p in report.all_passes(targets, now - timedelta(hours=PAST_HOURS), PAST_HOURS, records) if p.ships]
+    raw = report.catalogue_records(targets, now, PAST_HOURS, sorted({catalogue.family_of(p.satellite) for p in found}))
     keep = {}
     for family, rows in raw.items():
         names = {x.name for x in catalogue.products(family, rows, SATELLITES) if x.kind in SHOWN_KINDS}
-        keep[family] = [trim(r) for r in rows if (r.get("Name") or r.get("producer_granule_id") or r.get("id")) in names]
-    return {"now": f"{now:%Y-%m-%dT%H:%M:%SZ}",
-            "ships": [[n, round(s["lat"], 4), round(s["lon"], 4), s["sog"]] for n, s in enumerate(ships, 1)],
-            "orbits": records, "catalogue": keep}
+        rows = [trim(r) for r in rows if (r.get("Name") or r.get("producer_granule_id") or r.get("id")) in names]
+        if rows:
+            keep[family] = rows
+    return keep
+
+
+def snapshot(now):
+    """Live inputs for the demo: the Baltic (ships, with ship numbers replaced, and their logged tracks) and
+    Tampa (NOAA stations and aircraft, aircraft numbered too), with only the drawable catalogue files."""
+    records = [r for r in fetch.orbits() if r.get("OBJECT_NAME") in SATELLITES]
+    out = {"version": __version__, "now": f"{now:%Y-%m-%dT%H:%M:%SZ}", "orbits": records, "regions": {}}
+    for key in DEMO_REGIONS:
+        region = regions.REGIONS[key]
+        targets = regions.targets(region, planes=True, log=True)
+        ids, planes = {}, 0
+        for n, s in enumerate(targets, 1):
+            planes += s["kind"] == "plane"
+            ids[s["mmsi"]] = n if s["kind"] == "ship" else f"A{planes}" if s["kind"] == "plane" else s["mmsi"]
+        still = [s for s in targets if s["kind"] != "plane"]
+        entry = {"targets": [[ids[s["mmsi"]], round(s["lat"], 4), round(s["lon"], 4), s["sog"], s["kind"], s.get("name")]
+                             for s in targets],
+                 "catalogue": _catalogue_for(still, records, now)}
+        if region.feed == "digitraffic":
+            known, poll_times = shiplog.tracks(shiplog.load())
+            since = now.timestamp() - (PAST_HOURS + 1) * 3600
+            entry["history"] = {"polls": [t for t in poll_times if t >= since],
+                                "tracks": {str(ids[m]): [list(f) for f in track if f[0] >= since]
+                                           for m, track in known.items() if m in ids}}
+        out["regions"][key] = entry
+    return out
 
 
 def from_snapshot(snap):
     now = catalogue.parse_time(snap["now"])
-    ships = [{"mmsi": n, "lat": lat, "lon": lon, "sog": sog, "time": now.timestamp()} for n, lat, lon, sog in snap["ships"]]
-    notice = DEMO_NOTICE.format(when=f"{now:%Y-%m-%d %H:%M}")
-    return build(ships, snap["orbits"], snap["catalogue"], now, notice=notice)
+    data = {}
+    for key, entry in snap["regions"].items():
+        targets = [{"mmsi": n, "lat": lat, "lon": lon, "sog": sog, "time": now.timestamp(), "kind": kind, "name": name}
+                   for n, lat, lon, sog, kind, name in entry["targets"]]
+        history = None
+        if "history" in entry:
+            tracks = {int(n) if n.isdigit() else n: [tuple(f) for f in fixes] for n, fixes in entry["history"]["tracks"].items()}
+            history = (tracks, entry["history"]["polls"])
+        data[key] = build(targets, snap["orbits"], entry["catalogue"], now, region=regions.REGIONS[key], history=history)
+    return bundle(data, snap["orbits"], now, DEMO_REGIONS[0], DEMO_NOTICE.format(when=f"{now:%Y-%m-%d %H:%M}"))
 
 
 def map_file(region):
     return MAP_FILE if region.name == "baltic" else f"map-{region.name}.html"
 
 
-def write_map(data_dir=fetch.DATA_DIR, web_dir=WEB_DIR, demo=False, region=regions.REGIONS["baltic"], commercial=False):
-    """Build data_dir/map.html (map-<region>.html elsewhere, demo_map.html from the snapshot); return its path."""
+def write_map(data_dir=fetch.DATA_DIR, web_dir=WEB_DIR, demo=False, region=regions.REGIONS["baltic"], commercial=False,
+              more=()):
+    """Build data_dir/map.html (map-<region>.html elsewhere, demo_map.html from the snapshot); return its path.
+    `more` adds other regions to the same page; every page has the world view."""
     if demo:
         data = from_snapshot(json.loads((web_dir / SNAPSHOT_FILE).read_text(encoding="utf-8")))
     else:
         now = datetime.now(timezone.utc)
-        ships = regions.targets(region, planes=True)
-        if not ships:
-            raise ValueError("Digitraffic sent no ship positions")
+        orbit_records = fetch.orbits()
         extra = fetch.orbits(names=COMMERCIAL_NAMES) if commercial else ()
-        data = build(ships, fetch.orbits(), None, now, region=region, commercial_records=extra)
-    html = render(data, land_for(region, web_dir), (web_dir / "template.html").read_text(encoding="utf-8"))
+        found = {}
+        for r in [region] + [m for m in more if m.name != region.name]:
+            targets = regions.targets(r, planes=True, log=True)
+            if not targets:
+                raise ValueError("Digitraffic sent no ship positions")
+            history = shiplog.tracks(shiplog.load()) if r.feed == "digitraffic" else None
+            found[r.name] = build(targets, orbit_records, None, now, region=r, commercial_records=extra, history=history)
+        data = bundle(found, orbit_records, now, region.name)
+    html = render(data, page_land(data["regions"], web_dir), page_template(web_dir))
     data_dir.mkdir(parents=True, exist_ok=True)
     out = data_dir / (DEMO_FILE if demo else map_file(region))
     tmp = out.with_suffix(".tmp")
     tmp.write_text(html, encoding="utf-8")
     os.replace(tmp, out)  # swap in whole: a page reloading mid-build never sees half a file
     return out
+
+
+def region_list(parser, text):
+    names = [n.strip() for n in text.split(",") if n.strip()]
+    unknown = [n for n in names if n not in regions.REGIONS]
+    if unknown:
+        parser.error(f"unknown region {', '.join(unknown)}; choose from {', '.join(sorted(regions.REGIONS))}")
+    return [regions.REGIONS[n] for n in names]
 
 
 def main(argv=None):
@@ -233,18 +375,21 @@ def main(argv=None):
     group.add_argument("--commercial", action="store_true",
                        help="add reach strips of commercial radar satellites (ICEYE, Capella, Umbra) for the next "
                             "24 h: where they could look, never a confirmed picture")
+    parser.add_argument("--regions", default="", metavar="A,B",
+                        help="more preset regions to bundle in the same page, comma-separated")
     regions.add_arguments(parser)
     args = parser.parse_args(argv)
     region = regions.from_args(parser, args)
-    if (args.demo or args.snapshot) and region.name != "baltic":
-        parser.error("the demo snapshot is of the Baltic; --demo and --snapshot take no region")
+    more = region_list(parser, args.regions)
+    if (args.demo or args.snapshot) and (region.name != "baltic" or more):
+        parser.error("the demo snapshot has fixed regions; --demo and --snapshot take no region")
     try:
         if args.snapshot:
             path = WEB_DIR / SNAPSHOT_FILE
             path.write_text(json.dumps(snapshot(datetime.now(timezone.utc)), separators=(",", ":")), encoding="utf-8")
             print(f"Snapshot written to {path}")
             return 0
-        path = write_map(demo=args.demo, region=region, commercial=args.commercial)
+        path = write_map(demo=args.demo, region=region, commercial=args.commercial, more=more)
     except (*fetch.NETWORK_ERRORS, ValueError, KeyError, fetch.RateLimited) as err:
         print(f"Could not build the map: {err}", file=sys.stderr)
         return 2

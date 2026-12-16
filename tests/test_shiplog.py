@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from orbital_shadow import shiplog
+from orbital_shadow import shiplog, webmap
 
 DAY = 86400
 
@@ -85,6 +85,25 @@ class Silence(unittest.TestCase):
     def test_short_gaps_are_normal(self):
         track = [(t, 60.0, 20.0) for t in range(0, 4 * 3600 + 1, 3600)]
         self.assertEqual(shiplog.silences(track, self.POLLS), [])
+
+
+class Cli(unittest.TestCase):
+    def test_regions_option(self):
+        with mock.patch("sys.stderr"):
+            for argv in (["--regions", "nowhere"], ["--demo", "--regions", "panama"]):
+                with self.assertRaises(SystemExit):
+                    webmap.main(argv)
+
+    def test_page_template_joins_every_part(self):
+        html = webmap.page_template()
+        self.assertNotIn("/*STYLE*/", html)
+        self.assertNotIn("/*APP*/", html)
+        self.assertEqual(html.count("/*DATA*/null"), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("template.html", "style.css", "app.js", "world.js", "main.js"):
+                (Path(tmp) / name).write_text("x", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                webmap.page_template(Path(tmp))
 
 
 if __name__ == "__main__":

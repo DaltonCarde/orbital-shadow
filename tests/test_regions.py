@@ -96,15 +96,16 @@ class Feeds(unittest.TestCase):
 
     def test_aircraft_are_drawn_but_never_counted(self):
         snap = json.loads((webmap.WEB_DIR / webmap.SNAPSHOT_FILE).read_text(encoding="utf-8"))
-        plain = webmap.from_snapshot(snap)
-        n, lat, lon, sog = snap["ships"][0]
+        snap["regions"] = {"baltic": snap["regions"]["baltic"]}
+        plain = webmap.from_snapshot(snap)["regions"]["baltic"]
+        n, lat, lon, sog, *_ = snap["regions"]["baltic"]["targets"][0]
         plane = {"mmsi": "a41412", "lat": lat, "lon": lon, "sog": 430.0, "time": 0, "kind": "plane", "name": "DAL578"}
         with mock.patch("orbital_shadow.webmap.build", wraps=webmap.build) as build:
             webmap.from_snapshot(snap)
         args, kwargs = build.call_args
         with_plane = webmap.build(args[0] + [plane], *args[1:], **kwargs)
         self.assertEqual(with_plane["passes"], plain["passes"])
-        self.assertEqual(with_plane["ships"][-1][3:], [430.0, [], [], "plane", "DAL578"])
+        self.assertEqual(with_plane["ships"][-1][3:], [430.0, [], [], "plane", "DAL578", None])
 
 
 class Coastline(unittest.TestCase):
