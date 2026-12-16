@@ -92,7 +92,7 @@ data/            orbit and catalogue caches, previews, the ship log (git-ignored
 
 ## Risks
 - Predicted ≠ imaged: ESA's acquisition plans skip passes. Phase 2 shows this for past passes; future passes still show "could image".
-- Past ship positions: past passes are still found from each ship's latest position, so a ship that has since left a strip is missed for that pass; only ships in the ship log (Digitraffic, logged by earlier runs) are replayed; the rest, and every buoy or point, use their latest position. The log has holes when the tool isn't run, and those holes are never called AIS silences.
+- Past ship positions: only ships in the ship log (Digitraffic, logged by earlier runs) are replayed; the rest, and every buoy or point, use their latest position. The log has holes when the tool isn't run, and those holes are never called AIS silences.
 - AIS silence is a hint, not proof: out of receiver range, a broken or switched-off transmitter, and feed outages all look the same.
 - Catalogue outages: if Copernicus can't be reached, `--past` and the live map stop with an error (seen once on 2026-12-16 for about 20 minutes). The demo map is unaffected.
 - Moving ships: future passes assume a ship stays put, which is fine for anchored ships but rough for ones under way.

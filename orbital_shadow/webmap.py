@@ -275,10 +275,13 @@ def trim(record):
                        for a in record.get("Assets") or [] if a.get("Type") == "QUICKLOOK"]}
 
 
-def _catalogue_for(targets, records, now):
-    """The catalogue answers past passes over `targets` need, trimmed to the files the map draws."""
-    found = [p for p in report.all_passes(targets, now - timedelta(hours=PAST_HOURS), PAST_HOURS, records) if p.ships]
-    raw = report.catalogue_records(targets, now, PAST_HOURS, sorted({catalogue.family_of(p.satellite) for p in found}))
+def _catalogue_for(targets, records, now, where=None):
+    """The catalogue answers past passes over `targets` need (at their logged spots too, as the map checks
+    them there), trimmed to the files the map draws."""
+    found = [p for p in report.all_passes(targets, now - timedelta(hours=PAST_HOURS), PAST_HOURS, records, where=where)
+             if p.ships]
+    raw = report.catalogue_records(report.asked_area(targets, found, where), now, PAST_HOURS,
+                                   sorted({catalogue.family_of(p.satellite) for p in found}))
     keep = {}
     for family, rows in raw.items():
         names = {x.name for x in catalogue.products(family, rows, SATELLITES) if x.kind in SHOWN_KINDS}
@@ -301,11 +304,12 @@ def snapshot(now):
             planes += s["kind"] == "plane"
             ids[s["mmsi"]] = n if s["kind"] == "ship" else f"A{planes}" if s["kind"] == "plane" else s["mmsi"]
         still = [s for s in targets if s["kind"] != "plane"]
+        polls = shiplog.load() if region.feed == "digitraffic" else []
         entry = {"targets": [[ids[s["mmsi"]], round(s["lat"], 4), round(s["lon"], 4), s["sog"], s["kind"], s.get("name")]
                              for s in targets],
-                 "catalogue": _catalogue_for(still, records, now)}
+                 "catalogue": _catalogue_for(still, records, now, shiplog.replay(polls) if polls else None)}
         if region.feed == "digitraffic":
-            known, poll_times = shiplog.tracks(shiplog.load())
+            known, poll_times = shiplog.tracks(polls)
             since = now.timestamp() - (PAST_HOURS + 1) * 3600
             entry["history"] = {"polls": [t for t in poll_times if t >= since],
                                 "tracks": {str(ids[m]): [list(f) for f in track if f[0] >= since]

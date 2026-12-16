@@ -40,9 +40,9 @@ def subpoint_of(satrec):
     return at
 
 
-def area(ships):
-    """Center (unit vector) and radius (km) of a circle around all ships."""
-    vs = [unit(s["lat"], s["lon"]) for s in ships]
+def area(ships, extra=()):
+    """Center (unit vector) and radius (km) of a circle around all ships, and any extra unit vectors."""
+    vs = [unit(s["lat"], s["lon"]) for s in ships] + list(extra)
     sx, sy, sz = (sum(v[i] for v in vs) for i in range(3))
     norm = (sx * sx + sy * sy + sz * sz) ** 0.5
     center = (sx / norm, sy / norm, sz / norm)
@@ -71,9 +71,15 @@ def covers(sat, sideways_km, on_right):
     return on_right == (sat.side == "right") and sat.near_km <= sideways_km <= sat.far_km
 
 
-def find_passes(name, sat, subpoint, ships, start, hours):
-    """Every pass in the next `hours` whose picture strip covers at least one ship."""
-    center, radius = area(ships)
+def find_passes(name, sat, subpoint, ships, start, hours, where=None, extra=()):
+    """Every pass in the next `hours` whose picture strip covers at least one ship.
+
+    `where(ship, when)` gives a ship's logged position at that moment (or None): the ship is then checked where
+    it was as the satellite flew over, not where it is now. `extra` (unit vectors) widens the search area to
+    cover those logged positions.
+    """
+    center, radius = area(ships, extra)
+    here = area(ships)[0] if extra else center  # a pass's listed time is over the ships as they are now
     ship_vs = [unit(s["lat"], s["lon"]) for s in ships]
     passes = []
     # +450 km is over a minute of travel, so the 60 s first look can't step over a narrow camera strip.
@@ -82,11 +88,22 @@ def find_passes(name, sat, subpoint, ships, start, hours):
         track = [unit(*subpoint(t)) for t in times]
         if len(track) < 3:
             continue
-        covered, dark = [], 0
-        for ship, v in zip(ships, ship_vs):
+        def closest(v):
             rough = max(range(0, len(track), SEARCH_S), key=lambda i: dot(track[i], v))
             lo, hi = max(1, rough - SEARCH_S), min(len(track) - 2, rough + SEARCH_S)
-            i = max(range(lo, hi + 1), key=lambda j: dot(track[j], v))
+            return max(range(lo, hi + 1), key=lambda j: dot(track[j], v))
+
+        covered, dark = [], 0
+        for ship, v in zip(ships, ship_vs):
+            i, lat, lon = closest(v), ship["lat"], ship["lon"]
+            # The closest moment depends on where the ship was then, and that on the moment: two rounds settle it
+            # (a ship moves well under 1 km in the few seconds the second round can still shift).
+            for _ in range(2 if where else 0):
+                then = where(ship, times[i])
+                if then is None or km_between(unit(*then), v) < 1:
+                    break
+                (lat, lon), v = then, unit(*then)
+                i = closest(v)
             if i in (1, len(track) - 2):
                 continue  # the closest moment lies outside this window (pass cut off by start or end)
             heading = tuple(a - b for a, b in zip(track[i + 1], track[i - 1]))
@@ -94,11 +111,11 @@ def find_passes(name, sat, subpoint, ships, start, hours):
             sideways = km_between(track[i], v)
             if not covers(sat, sideways, on_right):
                 continue
-            if sat.min_sun_deg > -90 and sun_elevation(ship["lat"], ship["lon"], times[i]) < sat.min_sun_deg:
+            if sat.min_sun_deg > -90 and sun_elevation(lat, lon, times[i]) < sat.min_sun_deg:
                 dark += 1  # cameras need enough daylight
                 continue
             covered.append((ship, times[i], sideways))
         if covered or dark:
-            middle = max(range(len(track)), key=lambda j: dot(track[j], center))
+            middle = max(range(len(track)), key=lambda j: dot(track[j], here))
             passes.append(Pass(name, times[middle], covered, dark))
     return passes

@@ -147,7 +147,8 @@ class History(unittest.TestCase):
         lat, lon = sum(x[0] for x in pic) / len(pic), sum(x[1] for x in pic) / len(pic)
         t = catalogue.parse_time(p["t"]).timestamp()
         # moving ship: logged 10 min before and after the picture, then every 10 min, 0.1 degree further east
-        mover = {"mmsi": 1, "lat": lat, "lon": lon + 0.1, "sog": 6.0, "time": now.timestamp()}
+        # (its position now is 8 degrees east, about 450 km: only the log knows it was under the picture)
+        mover = {"mmsi": 1, "lat": lat, "lon": lon + 8, "sog": 6.0, "time": now.timestamp()}
         # quiet ship: last heard 3 h before the picture, while we checked every 10 min until now
         quiet = {"mmsi": 2, "lat": lat, "lon": lon, "sog": 0.0, "time": now.timestamp()}
         polls = [t - 3 * 3600 + k * 600 for k in range(int((now.timestamp() - t + 3 * 3600) // 600) + 1)]
@@ -158,6 +159,7 @@ class History(unittest.TestCase):
         n = next(n for n, x in enumerate(data["passes"])  # pass times shift a little with where the ships are
                  if x["sat"] == p["sat"] and abs(catalogue.parse_time(x["t"]).timestamp() - t) < 300)
         extra = {s[0]: s[8] for s in data["ships"]}
+        self.assertIn(n, next(s for s in data["ships"] if s[0] == 1)[4])  # counted inside the picture it was under
         self.assertAlmostEqual(extra[1]["at"][n][1], lon, delta=0.02)  # between the two fixes, not its latest spot
         trail = extra[1]["track"]
         self.assertLessEqual(len(trail), webmap.TRAIL_POINTS)

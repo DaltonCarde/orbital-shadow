@@ -14,7 +14,7 @@ import statistics
 import sys
 from datetime import datetime, timedelta, timezone
 
-from orbital_shadow import catalogue, fetch, passes, regions, shiplog
+from orbital_shadow import catalogue, fetch, geo, passes, regions, shiplog
 from orbital_shadow.satellites import SATELLITES
 
 NOW_WINDOW_S = 300  # a pass this close to now is "overhead now"
@@ -25,8 +25,9 @@ RESULT = {"imaged": "imaged", "missed": "picture taken, ships outside it", "none
 SHIP_RESULT = {**RESULT, "imaged": "in the picture", "missed": "picture taken, ship outside it"}
 
 
-def all_passes(ships, now, hours, records=None, catalog=SATELLITES):
-    """Passes over the ships from just before `now` for `hours`; orbit records are downloaded unless given."""
+def all_passes(ships, now, hours, records=None, catalog=SATELLITES, where=None):
+    """Passes over the ships from just before `now` for `hours`; orbit records are downloaded unless given.
+    `where` (from shiplog.replay) checks each ship where the ship log says it was at the time."""
     records = fetch.orbits() if records is None else records
     for r in records:
         if r.get("OBJECT_NAME") in catalog:
@@ -39,8 +40,13 @@ def all_passes(ships, now, hours, records=None, catalog=SATELLITES):
         print(f"warning: no orbit found for {', '.join(missing)}", file=sys.stderr)
     found = []
     start = now - timedelta(seconds=NOW_WINDOW_S)  # a little early, so one already overhead still shows
+    extra = []
+    if where:  # the log can place a ship far from where it is now: widen the search to its hourly past spots
+        for h in range(math.ceil(hours) + 1):
+            spots = (where(s, start + timedelta(hours=h)) for s in ships)
+            extra += [geo.unit(*spot) for spot in spots if spot]
     for name, satrec in sats.items():
-        found += passes.find_passes(name, catalog[name], passes.subpoint_of(satrec), ships, start, hours)
+        found += passes.find_passes(name, catalog[name], passes.subpoint_of(satrec), ships, start, hours, where, extra)
     return sorted(found, key=lambda p: p.time)
 
 
@@ -58,15 +64,22 @@ def catalogue_records(ships, now, hours, families):
     return {family: fetch.catalogue(family, box_around(ships), start, end) for family in families}
 
 
+def asked_area(ships, found, where=None):
+    """The ships, plus where the ship log puts them on each pass: a ship may have been far from where it is now,
+    so the catalogue is asked about both."""
+    spots = [where(s, when) for p in found for s, when, _ in p.ships] if where else []
+    return ships + [{"lat": lat, "lon": lon} for lat, lon in filter(None, spots)]
+
+
 def past_checks(ships, now, hours, orbit_records=None, records=None, where=None):
     """Past passes over the ships, each with the catalogue's answer: [(pass, Check)].
 
     Orbits and catalogue answers ({family: records}) are downloaded unless given (the demo map gives them).
     `where` replays ship positions from the ship log (see catalogue.check).
     """
-    found = [p for p in all_passes(ships, now - timedelta(hours=hours), hours, orbit_records) if p.ships]
+    found = [p for p in all_passes(ships, now - timedelta(hours=hours), hours, orbit_records, where=where) if p.ships]
     families = sorted({catalogue.family_of(p.satellite) for p in found})
-    records = catalogue_records(ships, now, hours, families) if records is None else records
+    records = catalogue_records(asked_area(ships, found, where), now, hours, families) if records is None else records
     real = [x for f in families for x in catalogue.products(f, records.get(f, []), SATELLITES)]
     return [(p, catalogue.check(p, real, now, where)) for p in found]
 

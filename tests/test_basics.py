@@ -91,6 +91,20 @@ class Coverage(unittest.TestCase):
         found = passes.find_passes("TEST", S1, track, self.SHIPS, NOON, 0.1)
         self.assertEqual({s["mmsi"] for p in found for s, _, _ in p.ships}, set())
 
+    def test_logged_position_decides_who_was_under_the_strip(self):
+        # Ship 9 is 1500 km away now, but the ship log puts it 445 km east of the path while the satellite flew
+        # over, then sailing off east: only the logged position may count, and the log may widen the search.
+        sailor = ship(9, 5, 14)
+        where = lambda s, when: (0.0, 4.0 + (when - NOON).total_seconds() / 36000) if s["mmsi"] == 9 else None
+        start, extra = NOON, [passes.unit(0.0, 4.0)]
+        without = passes.find_passes("TEST", S1, northbound(start), [sailor], start, 0.1, extra=extra)
+        self.assertEqual([p.ships for p in without if p.ships], [])
+        found = passes.find_passes("TEST", S1, northbound(start), [sailor], start, 0.1, where, extra)
+        (who, when, sideways), = found[0].ships
+        self.assertEqual(who["mmsi"], 9)
+        self.assertAlmostEqual(sideways, 445, delta=10)
+        self.assertAlmostEqual((when - NOON).total_seconds(), 15 / 0.063, delta=3)
+
     def test_camera_needs_its_minimum_sun(self):
         picky = S2._replace(min_sun_deg=95)  # the sun is never this high
         found, mmsis = self.covered(picky, NOON)
