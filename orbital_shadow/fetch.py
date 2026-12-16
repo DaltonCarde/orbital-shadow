@@ -3,6 +3,7 @@ import gzip
 import http.client
 import json
 import math
+import re
 import sys
 import time
 import urllib.error
@@ -24,6 +25,8 @@ CMR_PAGE = 2000  # CMR's largest page
 CMR_COLLECTIONS = {"MODIS": ("MYD021KM",), "VIIRS": ("VJ102IMG", "VJ202IMG")}
 NDBC_URL = "https://www.ndbc.noaa.gov/activestations.xml"
 ADSB_URL = "https://api.adsb.lol/v2/point/{lat:.3f}/{lon:.3f}/{radius}"
+PLANS_URL = "https://sentinels.copernicus.eu/copernicus/sentinel-1/acquisition-plans"
+PLAN_FILE_URL = "https://sentinels.copernicus.eu/documents/d/sentinel/{name}"
 APP = "orbital-shadow/0.2"  # Digitraffic asks for an app name here, never a person's name or email
 ORBIT_MAX_AGE_S = 2 * 3600  # CelesTrak updates every 2 h and blocks IPs that download more often
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"  # same place from any folder
@@ -31,6 +34,9 @@ CACHE_DIR = DATA_DIR / "orbits"
 CATALOGUE_DIR = DATA_DIR / "catalogue"
 PREVIEW_DIR = DATA_DIR / "previews"
 TARGET_DIR = DATA_DIR / "targets"
+PLAN_DIR = DATA_DIR / "plans"
+PLANS_MAX_AGE_S = 12 * 3600  # ESA posts new plans every few days; twice a day catches last-minute changes
+PLANS_RETRY_S = 3600  # after a failed request to ESA, leave it alone for an hour and use what is saved
 STATIONS_MAX_AGE_S = 24 * 3600  # the station list changes a few times a year
 AIRCRAFT_MAX_AGE_S = 300  # adsb.lol has a small daily budget, shared with any other tool on this computer
 ADSB_RETRY_S = 3600  # after a failed adsb.lol request, leave it alone for an hour so retries don't spend the budget
@@ -120,7 +126,8 @@ def ships(box=BALTIC):
             raise ValueError(f"Digitraffic sent a ship record in an unexpected shape: {err!r}") from err
         # Skips AIS "no position" (91/181), blanks, and strays outside the box (NaN fails every test).
         if box[0] <= lat <= box[1] and box[2] <= lon <= box[3]:
-            out.append({"mmsi": mmsi, "lat": lat, "lon": lon, "sog": p.get("sog"), "time": stamp, "kind": "ship"})
+            out.append({"mmsi": mmsi, "lat": lat, "lon": lon, "sog": p.get("sog"), "cog": p.get("cog"), "time": stamp,
+                        "kind": "ship"})
     return out
 
 
@@ -135,10 +142,57 @@ def _cached(path, max_age_s, download):
     return path.read_text(encoding="utf-8")
 
 
-def _get_text(url):
+def _get_text(url, encoding="utf-8"):
     request = urllib.request.Request(url, headers={"User-Agent": APP})
     with urllib.request.urlopen(request, timeout=60) as response:
-        return response.read().decode("utf-8")
+        return response.read().decode(encoding)
+
+
+def acquisition_plans(codes, cache_dir=PLAN_DIR):
+    """The newest ESA acquisition plan (KML text) for each Sentinel-1 satellite code, e.g. {"s1c": text}.
+
+    The list of plans is asked at most twice a day, and each plan file (a few MB, never changed once posted)
+    only once. After a failure ESA is left alone for an hour (`plans.failed`) and the saved copies are used.
+    Old plan files are deleted once a newer list names their replacements.
+    """
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    failed = cache_dir / "plans.failed"
+    pattern = r"/documents/d/sentinel/(s1[a-z]_mp_user_\d{8}t\d{6}_\d{8}t\d{6})"
+
+    def listing():
+        text = _get_text(PLANS_URL)
+        if not re.search(pattern, text):  # a redesign or an error page: don't save it over a good list
+            raise ValueError("ESA's acquisition plan page lists no plan files")
+        return text
+
+    def saved_or_download(path, max_age, download):
+        if not older_than(path, max_age):
+            return path.read_text(encoding="utf-8")
+        if older_than(failed, PLANS_RETRY_S):
+            try:
+                text = _cached(path, max_age, download)
+                failed.unlink(missing_ok=True)
+                return text
+            except (*NETWORK_ERRORS, ValueError) as err:
+                failed.write_text(str(err), encoding="utf-8")
+                why = err
+        else:
+            why = f"it failed less than an hour ago: {failed.read_text(encoding='utf-8')}"
+        if not path.exists():
+            raise ValueError(f"no saved copy of {path.name} and ESA can't be asked now ({why})")
+        print(f"warning: {path.name} not refreshed from ESA ({why}); using the saved copy", file=sys.stderr)
+        return path.read_text(encoding="utf-8")
+
+    names = set(re.findall(pattern, saved_or_download(cache_dir / "plans.html", PLANS_MAX_AGE_S, listing)))
+    newest = {code: max(n for n in names if n.startswith(code + "_")) for code in codes
+              if any(n.startswith(code + "_") for n in names)}  # names sort by start time
+    out = {code: saved_or_download(cache_dir / f"{name}.kml", 30 * 86400,
+                                   lambda name=name: _get_text(PLAN_FILE_URL.format(name=name), "iso-8859-1"))
+           for code, name in newest.items()}
+    for old in cache_dir.glob("*.kml"):
+        if old.stem not in newest.values():
+            old.unlink()
+    return out
 
 
 def stations(box, cache_dir=TARGET_DIR):

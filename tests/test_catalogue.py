@@ -5,6 +5,7 @@ NASA CMR (cmr.json also has a made-up duplicate, a box-shaped Aqua file and an u
 """
 import io
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -133,8 +134,109 @@ class Matching(unittest.TestCase):
         self.assertEqual(validate.score(s2, [("SENTINEL-2C", t - timedelta(minutes=9))], timedelta(minutes=45)), (1, 1, 1, 1))
         self.assertEqual(validate.score(s2, [("SENTINEL-2C", t + timedelta(minutes=9))], timedelta(minutes=45)), (1, 0, 1, 0))
 
+    def test_unreachable_catalogue_leaves_passes_unchecked(self):
+        p = radar_pass(ship(1, 58.0, 18.2))
+        with mock.patch("orbital_shadow.report.all_passes", return_value=[p]), \
+                mock.patch("orbital_shadow.fetch.catalogue", side_effect=OSError("down")), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            [(_, result)] = report.past_checks([ship(1, 58.0, 18.2)], self.LATER, 48, orbit_records=[])
+        self.assertEqual(result.status, "unchecked")
+        self.assertIn("not checked", err.getvalue())
+
     def test_box_is_whole_degrees_around_the_ships(self):
         self.assertEqual(report.box_around([ship(1, 59.5, 24.2), ship(2, 60.0, 25.9)]), (59, 61, 24, 26))
+
+
+def plan_kml(*takes, span=("2026-12-15T00:00:00", "2026-12-17T00:00:00")):
+    """A small ESA acquisition plan: takes are (satellite id, start, stop, mode, "lon,lat,0 ..." ring)."""
+    marks = "".join(f"""<Placemark><ExtendedData>
+        <Data name="SatelliteId"><value>{sat}</value></Data><Data name="Mode"><value>{mode}</value></Data>
+        <Data name="ObservationTimeStart"><value>{a}</value></Data><Data name="ObservationTimeStop"><value>{b}</value></Data>
+        </ExtendedData><LinearRing><coordinates>{ring}</coordinates></LinearRing></Placemark>"""
+                    for sat, a, b, mode, ring in takes)
+    return (f'<?xml version="1.0" encoding="iso-8859-1"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
+            f"<name>Planned from {span[0]} to {span[1]}</name>{marks}</Document></kml>")
+
+
+class Plans(unittest.TestCase):
+    BALTIC = "17,57,0 20,57,0 20,59,0 17,59,0 17,57,0"
+    PACIFIC = "179,10,0 -179,10,0 -179,12,0 179,12,0 179,10,0"  # crosses the 180th meridian
+    TEXT = plan_kml(("S1D", "2026-12-15T16:28:00", "2026-12-15T16:29:30", "IW", BALTIC),
+                    ("S1D", "2026-12-15T20:00:00", "2026-12-15T20:02:00", "EW", PACIFIC))
+
+    def test_plan_file_is_read(self):
+        start, end, plans = catalogue.read_plan(self.TEXT)
+        self.assertEqual((start.day, end.day, len(plans)), (15, 17, 2))
+        self.assertEqual((plans[0].satellite, plans[0].mode, plans[0].start.tzinfo), ("SENTINEL-1D", "IW", timezone.utc))
+        self.assertTrue(all(x >= 179 for x, _ in plans[1].footprint["coordinates"][0]))  # unwrapped past 180
+        with self.assertRaises(ValueError):
+            catalogue.read_plan("<kml")
+
+    def test_ships_inside_a_planned_datatake_are_counted(self):
+        start, end, plans = catalogue.read_plan(self.TEXT)
+        covered = {"SENTINEL-1D": (start, end)}
+        p = radar_pass(ship(1, 58.0, 18.2), ship(2, 55.0, 15.0))
+        self.assertEqual(catalogue.plan_status(p, plans, covered), 1)  # ship 2 is outside the planned outline
+        later = radar_pass(ship(1, 58.0, 18.2), when=S1_TIME + timedelta(hours=2))
+        self.assertEqual(catalogue.plan_status(later, plans, covered), 0)  # the radar is planned off then
+        self.assertIsNone(catalogue.plan_status(radar_pass(ship(1, 58.0, 18.2), satellite="SENTINEL-1C"), plans, covered))
+        beyond = radar_pass(ship(1, 58.0, 18.2), when=end + timedelta(hours=1))
+        self.assertIsNone(catalogue.plan_status(beyond, plans, covered))  # no plan published that far ahead
+        pacific = radar_pass(ship(3, 11.0, -179.5), when=datetime(2026, 12, 15, 20, 1, tzinfo=timezone.utc))
+        self.assertEqual(catalogue.plan_status(pacific, plans, covered), 1)
+
+    def test_newest_plan_is_downloaded_once(self):
+        listing = ('<a href="/documents/d/sentinel/s1d_mp_user_20261209t180643_20261215t195000">old</a>'
+                   '<a href="/documents/d/sentinel/s1d_mp_user_20261215t175423_20270104t195100?download=true">new</a>'
+                   '<a href="/documents/d/sentinel/s1c_mp_user_20261216t174625_20270107t201300">1C</a>')
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "s1d_mp_user_20261209t180643_20261215t195000.kml").write_text("old plan")
+            with mock.patch.object(fetch, "_get_text", side_effect=[listing, self.TEXT]) as get:
+                first = fetch.acquisition_plans(["s1d"], cache_dir=Path(tmp))
+                again = fetch.acquisition_plans(["s1d"], cache_dir=Path(tmp))
+            self.assertEqual(first, again)
+            self.assertEqual(get.call_count, 2)  # the list and the newest file, each once
+            self.assertTrue(get.call_args.args[0].endswith("s1d_mp_user_20261215t175423_20270104t195100"))
+            self.assertEqual([f.name for f in Path(tmp).glob("*.kml")], ["s1d_mp_user_20261215t175423_20270104t195100.kml"])
+
+    def test_odd_datatakes_are_skipped_and_polar_rings_are_left_alone(self):
+        polar = "-170,80,0 -90,80,0 0,80,0 90,80,0 170,80,0 170,85,0 0,85,0 -170,85,0 -170,80,0"  # wide, no jump
+        text = plan_kml(("S1D", "2026-12-15T16:28:00", "2026-12-15T16:29:30", "EW", polar),
+                        ("S1D", "2026-12-15T17:00:00", "2026-12-15T17:01:00", "IW", ""),  # no coordinates
+                        ("S1D", "not a time", "2026-12-15T17:01:00", "IW", self.BALTIC))
+        _, _, plans = catalogue.read_plan(text)
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0].footprint["coordinates"][0][0], [-170.0, 80.0])
+        with self.assertRaises(ValueError):  # datatakes, but none readable
+            catalogue.read_plan(plan_kml(("S1D", "bad", "bad", "IW", self.BALTIC)))
+
+    def test_a_listing_without_plans_is_not_saved_and_esa_is_left_alone_for_an_hour(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = Path(tmp) / "s1d_mp_user_20261215t175423_20270104t195100.kml"
+            saved.write_text(self.TEXT)
+            (Path(tmp) / "plans.html").write_text('<a href="/documents/d/sentinel/s1d_mp_user_20261215t175423_20270104t195100">')
+            os.utime(Path(tmp) / "plans.html", (0, 0))  # the saved list is stale
+            with mock.patch.object(fetch, "_get_text", return_value="<html>Service unavailable</html>") as get, \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                first = fetch.acquisition_plans(["s1d"], cache_dir=Path(tmp))
+                again = fetch.acquisition_plans(["s1d"], cache_dir=Path(tmp))
+            self.assertEqual(get.call_count, 1)  # the second run didn't ask again
+            self.assertEqual(first, again)
+            self.assertEqual(first["s1d"], self.TEXT)  # the saved plan was kept and used
+            self.assertIn("using the saved copy", err.getvalue())
+            self.assertTrue(saved.exists())
+
+    def test_plans_are_turned_into_takes_and_windows(self):
+        with mock.patch.object(fetch, "acquisition_plans", return_value={"s1d": self.TEXT}) as get:
+            plans, covered = report.radar_plans()
+        self.assertEqual(get.call_args.args[0], ["s1c", "s1d"])
+        self.assertEqual((len(plans), set(covered)), (2, {"SENTINEL-1D"}))
+
+    def test_unreachable_plans_leave_passes_unplanned(self):
+        with mock.patch.object(fetch, "acquisition_plans", side_effect=OSError("down")), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(report.radar_plans(), ([], {}))
+        self.assertIn("acquisition plans", err.getvalue())
 
 
 class Caching(unittest.TestCase):

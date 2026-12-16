@@ -48,7 +48,15 @@ class Demo(unittest.TestCase):
             cls.bundle = webmap.from_snapshot(cls.snap)
         cls.data = cls.bundle["regions"]["baltic"]
 
-    def test_bundle_holds_world_and_both_demo_regions(self):
+    def test_upcoming_radar_passes_say_whether_esa_plans_a_picture(self):
+        upcoming = [p for r in self.bundle["regions"].values() for p in r["passes"] if p["when"] == "next"]
+        planned = [p for p in upcoming if p["status"] in ("planned", "unplanned")]
+        self.assertTrue(planned)
+        self.assertTrue(all(p["sat"].startswith("SENTINEL-1") and p["planned"] <= p["in_strip"] for p in planned))
+        self.assertTrue(any(p["status"] == "planned" and p["planned"] > 0 for p in planned))
+        self.assertFalse(self.data["ahead"])  # the snapshot keeps no courses, so no ship was moved ahead
+
+    def test_bundle_holds_world_and_every_demo_region(self):
         self.assertEqual(set(self.bundle["regions"]), set(webmap.DEMO_REGIONS))
         self.assertEqual(self.bundle["start"], "baltic")
         self.assertIn("Demo", self.bundle["notice"])

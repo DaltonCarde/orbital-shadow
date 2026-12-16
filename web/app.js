@@ -116,15 +116,21 @@ const silentFor = (s, n) => (extras(s).gaps || []).some((g) => g[2].includes(n))
 const isSilent = (s) => (extras(s).gaps || []).length > 0;
 function statusText() {
   return { imaged: "imaged", missed: `${NOUN}s outside picture`, none: "no picture", pending: "not published yet",
-           next: "upcoming", overhead: "overhead now", reach: "potential reach" };
+           unchecked: "not checked",
+           next: "upcoming", overhead: "overhead now", reach: "potential reach",
+           planned: "ESA plans a picture", unplanned: "not in ESA's plan" };
 }
 const STATUS_LONG = () => ({
   imaged: `The satellite took a picture on this pass, and the ${NOUN}s counted below sit inside it.`,
   missed: `The satellite took a picture on this pass, but none of these ${NOUN}s sit inside its outline.`,
   none: "No picture from this pass is in the catalogue: the sensor was off, or the files are missing.",
   pending: "Too recent: the picture may exist but is not in the catalogue yet.",
+  unchecked: "Not checked: the picture catalogue couldn't be reached when this map was built. Rebuild the map later.",
   next: "A future pass: the strip shows where it can look. Whether the sensor will be switched on is not known yet.",
   overhead: "Overhead about now.",
+  planned: `ESA's published plan has the radar switched on here: a picture of the ${NOUN}s counted below as inside ESA's plan is expected.`,
+  unplanned: `ESA's published plan has no picture over these ${NOUN}s on this pass, so the radar is likely off. `
+    + "Plans can still change at short notice.",
   reach: "Potential reach, not a confirmed picture: the strip shows how far this satellite could look if its owner "
     + "pointed it here. Commercial pictures are taken to order, and whether one was taken is not public.",
 });
@@ -305,10 +311,13 @@ function pickPass(i) {
   if (p.kind === "wide") h("p", { class: "muted" }, box, "MODIS and VIIRS pixels are 375 m to 1 km wide, so they show clouds, "
     + "ice, smoke and big slicks rather than single ships. They see heat at night too.");
   h("p", {}, box, STATUS_LONG()[p.status]);
+  if (p.when === "next" && R.ahead) h("p", { class: "muted" }, box,
+    "Moving ships are counted where their course and speed take them (up to 3 h ahead), but drawn where they are now.");
   const dl = h("dl", { class: "num" }, box);
   const row = (k, v) => { h("dt", {}, dl, k); h("dd", {}, dl, v); };
   row(`${NOUN_CAP}s in strip`, String(p.in_strip));
   if (p.when === "past") row("Inside a picture", p.status === "imaged" || p.status === "missed" ? String(p.in_picture) : "-");
+  if (p.planned !== undefined) row("Inside ESA's plan", String(p.planned));
   if (p.mode && p.mode !== "-") row("Radar mode", p.mode === "IW" ? "IW (250 km wide)" : p.mode === "EW" ? "EW (400 km wide, sea ice)" : p.mode);
   if (p.dark) row("Too dark", `${ships(p.dark)} (camera needs sun)`);
   if (p.when === "past") {

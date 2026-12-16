@@ -1,12 +1,14 @@
 """Ship history: a compact log of every ship-feed check, so past passes can use where each ship really was.
 
-    python -m orbital_shadow.shiplog     save one snapshot of the Baltic ship feed to data/ships.jsonl
+    python -m orbital_shadow.shiplog              save one snapshot of the Baltic ship feed to data/ships.jsonl
+    python -m orbital_shadow.shiplog --every 10   keep saving one every 10 minutes until you press Ctrl+C
 
 Every live run of the report or the map also saves one. Each line is one check of the feed:
 {"t": when we asked, "fixes": [[mmsi, position time, lat, lon, speed], ...]}, holding only ships that sent a new
 position since the last check. An empty line still matters: it proves we were watching. Lines older than 14 days
 are dropped. Digitraffic keeps no history, so the log only knows what happened since you started running it.
 """
+import argparse
 import json
 import os
 import sys
@@ -111,15 +113,29 @@ def silences(track, poll_times):
     return out
 
 
-def main():
+def main(argv=None):
     from orbital_shadow import fetch  # here, so the log itself works without the network modules
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--every", type=int, metavar="MINUTES",
+                        help="keep logging every MINUTES (5-20) until Ctrl+C; 20 or less keeps AIS silences visible")
+    args = parser.parse_args(argv)
+    if args.every is not None and not 5 <= args.every <= 20:
+        parser.error("--every must be between 5 and 20 minutes")  # faster wastes Digitraffic's time; slower leaves holes
     try:
-        poll = record(fetch.ships())
-    except (*fetch.NETWORK_ERRORS, ValueError) as err:
-        print(f"Could not save a snapshot: {err}", file=sys.stderr)
-        return 2
-    print(f"Saved {len(poll['fixes'])} new positions to {LOG_PATH}")
-    return 0
+        while True:
+            try:
+                poll = record(fetch.ships())
+                print(f"{time.strftime('%H:%M')} saved {len(poll['fixes'])} new positions to {LOG_PATH}")
+            except (*fetch.NETWORK_ERRORS, ValueError) as err:
+                print(f"Could not save a snapshot: {err}", file=sys.stderr)
+                if args.every is None:
+                    return 2  # one-off run: report the failure; a repeating run tries again next time
+            if args.every is None:
+                return 0
+            time.sleep(args.every * 60)
+    except KeyboardInterrupt:  # record() writes each line whole, so stopping mid-request loses nothing saved
+        print("Stopped logging.")
+        return 0
 
 
 if __name__ == "__main__":

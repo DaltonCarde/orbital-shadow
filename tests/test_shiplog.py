@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from orbital_shadow import shiplog, webmap
+from orbital_shadow import regions, shiplog, webmap
 
 DAY = 86400
 
@@ -88,11 +88,27 @@ class Silence(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
+    def test_logging_every_few_minutes_survives_a_failed_check_and_stops_on_ctrl_c(self):
+        with mock.patch("orbital_shadow.fetch.ships", side_effect=[OSError("down"), [{"mmsi": 1}]]) as ships, \
+                mock.patch("orbital_shadow.shiplog.record", return_value={"fixes": [1]}) as record, \
+                mock.patch("time.sleep", side_effect=[None, KeyboardInterrupt]) as sleep, \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            self.assertEqual(shiplog.main(["--every", "10"]), 0)
+        self.assertEqual((ships.call_count, record.call_count), (2, 1))
+        sleep.assert_called_with(600)
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            shiplog.main(["--every", "1"])  # too often for Digitraffic
+        with mock.patch("orbital_shadow.fetch.ships", side_effect=KeyboardInterrupt), mock.patch("sys.stdout"):
+            self.assertEqual(shiplog.main(["--every", "10"]), 0)  # Ctrl+C mid-request stops cleanly
+
     def test_regions_option(self):
         with mock.patch("sys.stderr"):
             for argv in (["--regions", "nowhere"], ["--demo", "--regions", "panama"]):
                 with self.assertRaises(SystemExit):
                     webmap.main(argv)
+        parser = mock.Mock()
+        self.assertEqual([r.name for r in webmap.region_list(parser, "all")], list(regions.REGIONS))
+        self.assertEqual([r.name for r in webmap.region_list(parser, "panama, baltic")], ["panama", "baltic"])
 
     def test_page_template_joins_every_part(self):
         html = webmap.page_template()

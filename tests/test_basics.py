@@ -9,7 +9,7 @@ from math import cos, sin
 from pathlib import Path
 from unittest import mock
 
-from orbital_shadow import fetch, passes
+from orbital_shadow import fetch, geo, passes, report
 from orbital_shadow.geo import gmst, sun_elevation, teme_to_latlon
 from orbital_shadow.satellites import LANDSAT, S1, S2, SATELLITES, ground_offset_km
 
@@ -105,6 +105,16 @@ class Coverage(unittest.TestCase):
         self.assertAlmostEqual(sideways, 445, delta=10)
         self.assertAlmostEqual((when - NOON).total_seconds(), 15 / 0.063, delta=3)
 
+    def test_moving_ship_is_carried_along_its_course_for_a_few_hours(self):
+        start = datetime(2026, 12, 16, tzinfo=timezone.utc)
+        mover = {"mmsi": 1, "lat": 0.0, "lon": 4.0, "sog": 10.0, "cog": 90.0, "time": start.timestamp(), "kind": "ship"}
+        lat, lon = report.ahead(mover, start + timedelta(hours=1))
+        self.assertAlmostEqual(lat, 0.0, places=6)
+        self.assertAlmostEqual(lon, 4.0 + 18.52 / (geo.EARTH_KM * 3.14159265 / 180), places=3)  # 10 kn = 18.52 km/h
+        self.assertEqual(report.ahead(mover, start + timedelta(hours=10)), report.ahead(mover, start + timedelta(hours=3)))
+        for unknown in ({"sog": 102.3}, {"cog": 360.0}, {"sog": 0.2}, {"cog": None}, {"kind": "buoy"}):
+            self.assertIsNone(report.ahead({**mover, **unknown}, start + timedelta(hours=1)))
+
     def test_camera_needs_its_minimum_sun(self):
         picky = S2._replace(min_sun_deg=95)  # the sun is never this high
         found, mmsis = self.covered(picky, NOON)
@@ -114,11 +124,11 @@ class Coverage(unittest.TestCase):
 class Feeds(unittest.TestCase):
     def test_ships_skips_no_position_and_keeps_fields(self):
         answer = {"features": [
-            {"geometry": {"coordinates": [24.9, 60.1]}, "properties": {"mmsi": 1, "sog": 3.2, "timestampExternal": 1000}},
+            {"geometry": {"coordinates": [24.9, 60.1]}, "properties": {"mmsi": 1, "sog": 3.2, "cog": 90.5, "timestampExternal": 1000}},
             {"geometry": {"coordinates": [181, 91]}, "properties": {"mmsi": 2, "sog": 0, "timestampExternal": 1000}},
         ]}
         with mock.patch.object(fetch, "get_json", return_value=answer) as get:
-            self.assertEqual(fetch.ships(), [{"mmsi": 1, "lat": 60.1, "lon": 24.9, "sog": 3.2, "time": 1.0, "kind": "ship"}])
+            self.assertEqual(fetch.ships(), [{"mmsi": 1, "lat": 60.1, "lon": 24.9, "sog": 3.2, "cog": 90.5, "time": 1.0, "kind": "ship"}])
         self.assertNotIn("@", get.call_args.args[1]["Digitraffic-User"])  # an app name, never a person
 
     def test_bad_ship_answer_is_an_error(self):

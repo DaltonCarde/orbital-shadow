@@ -21,7 +21,7 @@ NOW_WINDOW_S = 300  # a pass this close to now is "overhead now"
 MAX_ORBIT_AGE_DAYS = 5  # older orbit data drifts by tens of km
 MAX_PAST_HOURS = 14 * 24
 RESULT = {"imaged": "imaged", "missed": "picture taken, ships outside it", "none": "no picture taken",
-          "pending": "not in the catalogue yet (too recent)"}
+          "pending": "not in the catalogue yet (too recent)", "unchecked": "not checked (catalogue unreachable)"}
 SHIP_RESULT = {**RESULT, "imaged": "in the picture", "missed": "picture taken, ship outside it"}
 
 
@@ -50,6 +50,35 @@ def all_passes(ships, now, hours, records=None, catalog=SATELLITES, where=None):
     return sorted(found, key=lambda p: p.time)
 
 
+AHEAD_MAX_H = 3  # shortcut: straight-line guess, held after 3 h; ships turn and stop, so only trust it short-term
+
+
+def ahead(ship, when):
+    """Where a moving ship will be at `when`, carried along its AIS course and speed for up to AHEAD_MAX_H hours,
+    or None (use where it is now) when it is still, or its speed or course is unknown."""
+    sog, cog = ship.get("sog"), ship.get("cog")
+    if ship.get("kind", "ship") != "ship" or sog is None or cog is None or not 0.5 <= sog < 102.2 or not 0 <= cog < 360:
+        return None  # AIS 102.3 kn / 360 degrees = not available; under half a knot is drift, not travel
+    hours = min(max(when.timestamp() - ship["time"], 0) / 3600, AHEAD_MAX_H)
+    return geo.destination(ship["lat"], ship["lon"], cog, sog * 1.852 * hours)
+
+
+def radar_plans(names=SATELLITES):
+    """ESA's acquisition plans for the Sentinel-1 satellites we watch: ([Plan], {satellite: (from, to)}).
+    Empty, with a warning, when ESA can't be reached: upcoming passes then just say "could take a picture"."""
+    codes = sorted("s1" + n[-1].lower() for n in names if n.startswith("SENTINEL-1"))
+    try:
+        plans, covered = [], {}
+        for code, text in fetch.acquisition_plans(codes).items():
+            start, end, takes = catalogue.read_plan(text)
+            covered["SENTINEL-1" + code[-1].upper()] = (start, end)
+            plans += takes
+        return plans, covered
+    except (*fetch.NETWORK_ERRORS, ValueError) as err:
+        print(f"warning: no Sentinel-1 acquisition plans from ESA ({err})", file=sys.stderr)
+        return [], {}
+
+
 def box_around(ships):
     """Whole-degree box around the ships, so repeated runs ask the catalogue the same question."""
     lats, lons = [s["lat"] for s in ships], [s["lon"] for s in ships]
@@ -57,11 +86,20 @@ def box_around(ships):
 
 
 def catalogue_records(ships, now, hours, families):
-    """Raw catalogue answers about the ships' area for the past `hours`: {family: records}."""
+    """Raw catalogue answers about the ships' area for the past `hours`: {family: records}, or {family: None}
+    when that catalogue can't be reached, so one outage leaves those passes unchecked instead of stopping."""
     hour = now.replace(minute=0, second=0, microsecond=0)
     start = hour - timedelta(hours=hours + 1)  # whole hours, so the saved answer is reused within the hour
     end = hour + timedelta(hours=1)
-    return {family: fetch.catalogue(family, box_around(ships), start, end) for family in families}
+    answers = {}
+    for family in families:
+        try:
+            answers[family] = fetch.catalogue(family, box_around(ships), start, end)
+        except (*fetch.NETWORK_ERRORS, ValueError, fetch.RateLimited) as err:
+            print(f"warning: the {family} catalogue didn't answer ({err}); its passes are marked not checked",
+                  file=sys.stderr)
+            answers[family] = None
+    return answers
 
 
 def asked_area(ships, found, where=None):
@@ -80,8 +118,10 @@ def past_checks(ships, now, hours, orbit_records=None, records=None, where=None)
     found = [p for p in all_passes(ships, now - timedelta(hours=hours), hours, orbit_records, where=where) if p.ships]
     families = sorted({catalogue.family_of(p.satellite) for p in found})
     records = catalogue_records(asked_area(ships, found, where), now, hours, families) if records is None else records
-    real = [x for f in families for x in catalogue.products(f, records.get(f, []), SATELLITES)]
-    return [(p, catalogue.check(p, real, now, where)) for p in found]
+    real = [x for f in families for x in catalogue.products(f, records.get(f) or [], SATELLITES)]
+    unchecked = {f for f in families if f in records and records[f] is None}
+    return [(p, catalogue.Check("unchecked", [], {}) if catalogue.family_of(p.satellite) in unchecked
+             else catalogue.check(p, real, now, where)) for p in found]
 
 
 def print_links(product, save_previews):
@@ -113,7 +153,7 @@ def print_past(checks, hours, save_previews):
         print("(no passes covered these ships in this window)")
     counts = {s: sum(r.status == s for _, r in checks) for s in RESULT}
     print(f"\n{counts['imaged']} imaged, {counts['missed']} missed the ships, {counts['none']} with no picture, "
-          f"{counts['pending']} not published yet.")
+          f"{counts['pending']} not published yet" + (f", {counts['unchecked']} not checked." if counts['unchecked'] else "."))
     print("In strip = predicted; In picture = inside the real picture's outline. Copernicus Browser asks you to")
     print("log in or 'use anonymously' (its cookie terms) before it shows a picture; quicklooks need neither.")
 
@@ -148,7 +188,7 @@ def print_area(ships, now, region):
     print(f"Area: a {radius:.0f} km circle around them")
 
 
-def print_passes(found, now, hours):
+def print_passes(found, now, hours, plans=([], {})):
     print(f"\nNext {hours} h of passes (UTC; time = closest to the middle of the area)")
     print(f"{'Satellite':16} {'Time (UTC)':17} {'Kind':8} {'Ships covered':>13}  Notes")
     for p in found:
@@ -157,6 +197,9 @@ def print_passes(found, now, hours):
             notes.append(f"{p.dark} with too little sun")
         if abs((p.time - now).total_seconds()) <= NOW_WINDOW_S:
             notes.append("OVERHEAD NOW")
+        planned = catalogue.plan_status(p, *plans, where=ahead)
+        if planned is not None:
+            notes.append(f"ESA plans a picture over {planned}" if planned else "not in ESA's plan")
         kind = SATELLITES[p.satellite].kind
         print(f"{p.satellite:16} {p.time:%Y-%m-%d %H:%M}  {kind:8} {len(p.ships):>13}  {', '.join(notes)}")
     if not found:
@@ -220,15 +263,17 @@ def main(argv=None):
             else:
                 print_past(checks, args.past, args.save_previews)
             return 0
-        found = all_passes(ships, now, args.hours)
+        found = all_passes(ships, now, args.hours, where=ahead)
+        plans = radar_plans()
     except (*fetch.NETWORK_ERRORS, ValueError, KeyError, fetch.RateLimited) as err:
         print(f"Could not get data: {err}", file=sys.stderr)
         return 2
     if args.mmsi is not None:
         print_ship(found, ships[0])
     else:
-        print_passes(found, now, args.hours)
-    print("\nAssumes each ship stays where it is now; moving ships drift.")
+        print_passes(found, now, args.hours, plans)
+    print(f"\nMoving ships are carried along their course and speed for up to {AHEAD_MAX_H} h, then held there;"
+          " a turn or a stop changes that.")
     return 0
 
 

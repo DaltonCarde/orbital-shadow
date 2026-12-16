@@ -85,20 +85,19 @@ data/            orbit and catalogue caches, previews, the ship log (git-ignored
 ## Phases
 1. **Pass prediction + report** (done)
 2. **Catalogue check** (done): `report --past`, ship-in-outline check, quicklooks, `validate`
-   - *2b (optional):* ESA's Sentinel-1 acquisition plans, about 12 days ahead, to turn "next pass" into "next confirmed picture"
+   - *2b (done):* ESA's Sentinel-1 acquisition plans (free KML files, no account, about 20 days ahead) turn "next pass" into "ESA plans a picture" or "not in ESA's plan"
 3. **Offline map** (done): `webmap` writes `data/map.html` with ships, the last 48 h of real picture outlines (ship-in-outline colouring) and the next 24 h of strips; `--demo` builds the same page from a saved snapshot for GitHub Pages
 4. **Global** (done): `--region` presets and `--lat/--lon`; NOAA buoys and adsb.lol aircraft outside the Baltic; NASA CMR MODIS/VIIRS; opt-in commercial radar reach on the map (aisstream skipped: it needs a key)
 5. **Ship history + world view** (v0.2.0): every live run adds new Digitraffic positions to `data/ships.jsonl` (14 days kept); past passes check each ship where it was at picture time (interpolated between fixes at most 30 min apart, else its latest position, and labelled which); AIS silences of 2 h+ while we kept checking, covered by a real Sentinel-1 picture, are flagged as "possible dark ship" with the everyday reasons. The page gains a World view (ground tracks for the next 24 h worked out at build time, moved by the viewer's clock), a region switcher, passes predicted over any typed point, a live countdown, Export PNG, Copy summary, keys and a quicklook viewer. No scheduled logger: the log grows only when the tool is run
 
 ## Risks
-- Predicted ≠ imaged: ESA's acquisition plans skip passes. Phase 2 shows this for past passes; future passes still show "could image".
+- Predicted ≠ imaged: ESA's acquisition plans skip passes. Phase 2 shows this for past passes, and the published plans show it for upcoming Sentinel-1 passes. Plans can change at short notice (emergency requests), and Sentinel-2, Landsat and NASA have no such public plan, so their passes still say "could image".
 - Past ship positions: only ships in the ship log (Digitraffic, logged by earlier runs) are replayed; the rest, and every buoy or point, use their latest position. The log has holes when the tool isn't run, and those holes are never called AIS silences.
 - AIS silence is a hint, not proof: out of receiver range, a broken or switched-off transmitter, and feed outages all look the same.
-- Catalogue outages: if Copernicus can't be reached, `--past` and the live map stop with an error (seen once on 2026-12-16 for about 20 minutes). The demo map is unaffected.
-- Moving ships: future passes assume a ship stays put, which is fine for anchored ships but rough for ones under way.
+- Catalogue outages: if a catalogue can't be reached (seen once on 2026-12-16 for about 20 minutes), its passes are marked "not checked" with a warning and the rest of the report and map still work; `--snapshot` refuses to save an incomplete snapshot.
+- Moving ships: future passes carry each ship along its AIS course and speed for up to 3 h, then hold it there. That's a straight-line guess: a turn, a stop or a port call changes it.
 - Coverage: Digitraffic covers the Baltic around Finland only, and ships can turn AIS off.
 - Orbit age: predictions further out than about 3 days get less accurate, so `--hours` is capped at 72.
 
 ## Open questions
-- Phase 2b: are ESA's Sentinel-1 acquisition-plan files free to download without an account?
 - Add a second ship feed (aisstream.io, free key) for wider coverage?

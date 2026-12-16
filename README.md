@@ -55,6 +55,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m orbital_shadow.report --region strait-of-hormuz --past   # another preset area
 .venv\Scripts\python.exe -m orbital_shadow.webmap --lat 27.6 --lon -82.8            # data/map-custom.html around any point
 .venv\Scripts\python.exe -m orbital_shadow.webmap --regions tampa-gulf,panama       # more regions in the same page
+.venv\Scripts\python.exe -m orbital_shadow.webmap --regions all                     # every preset, real pictures for each
 .venv\Scripts\python.exe -m orbital_shadow.shiplog                # save one check of Baltic ship positions
 .venv\Scripts\python.exe -m unittest discover tests               # offline self-tests
 ```
@@ -124,7 +125,13 @@ Every live `report` or `webmap` run in the Baltic (and `python -m orbital_shadow
 
 The map also flags **AIS silence**: a ship that sent no position for 2 hours or more *while we kept checking*, during which a real Sentinel-1 radar picture covered its last (or next) known spot. That's labelled "possible dark ship", not proof: ships also go quiet out of receiver range, or with a broken or switched-off transmitter. Open the radar picture and look near its last spot.
 
-The log only grows when you run the tool: nothing runs in the background. Run it every 10-20 minutes for a few hours to see tracks and silences.
+The log only grows when you run the tool: nothing runs in the background by itself. To build up a history, leave this running in a terminal for a few hours (Ctrl+C stops it):
+
+```powershell
+.venv\Scripts\python.exe -m orbital_shadow.shiplog --every 10
+```
+
+Checking every 20 minutes or less matters: a longer gap is our hole, not the ship's, so it is never called an AIS silence.
 
 ## The map
 
@@ -134,7 +141,7 @@ The log only grows when you run the tool: nothing runs in the background. Run it
 - **World view:** every free satellite's ground track and the strip it can see right now, moved by your clock (glowing = can take a picture, dashed = a camera over the night side). The tracks are worked out when the map is built and last 24 hours.
 - **Status line:** a live countdown to the next pass. The demo replays from the moment it was saved ("replaying saved time").
 - **Last 48 h tab:** green outlines are pictures ESA really took. Ships inside one are green; light gray ships were in a strip but not in a picture. Pick a pass from the list to see its strip, its outlines, the quicklook and the links.
-- **Next 24 h tab:** where each satellite can look next (orange = radar, blue = camera, lilac = wide view, pink dotted = commercial radar reach with `--commercial`). Whether ESA switches the sensor on isn't known in advance. A pass overhead right now pulses (not if your system asks for reduced motion).
+- **Next 24 h tab:** where each satellite can look next (orange = radar, blue = camera, lilac = wide view, pink dotted = commercial radar reach with `--commercial`). For Sentinel-1, ESA publishes its plan: a radar pass says **ESA plans a picture** (and over how many ships) or **not in ESA's plan**. Other satellites have no public plan, so theirs just say *upcoming*. Moving ships are counted where their course and speed take them (for up to 3 hours, then held there), though their dots stay where they are now. A pass overhead right now pulses (not if your system asks for reduced motion).
 - **Click a ship** to list every real picture it was in (and which position was used), its logged track as a dashed line, any AIS silence (amber ring), and its next strip.
 - **Quicklooks:** click one to open a large viewer; Previous/Next (or Left/Right) step through every picture piece of that pass.
 - **Export PNG** saves the map as a picture; **Copy summary** copies the headline sentence.
@@ -175,8 +182,9 @@ Radar satellites look sideways, so a ship right under one is **not** in its pict
 
 - **Ship positions:** [Digitraffic](https://www.digitraffic.fi/en/) marine data, © Fintraffic, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Requests identify the app (never a person) and use gzip, as Digitraffic asks.
 - **Orbits:** [CelesTrak](https://celestrak.org/) general perturbations data. CelesTrak updates every 2 hours and blocks IPs that download more often or keep hitting errors, so orbits are saved in `data/orbits/`. After one failed download the tool leaves CelesTrak alone for 2 hours and uses the saved copy.
-- **Real pictures:** the [Copernicus Data Space](https://dataspace.copernicus.eu/) OData catalogue (Sentinel data is free and open; searching and quicklooks need no account) and [Earth Search](https://earth-search.aws.element84.com/v1) for Landsat (USGS data, public domain). Each run sends one search per satellite family and saves the answer for an hour in `data/catalogue/`, so repeat runs ask nothing.
+- **Real pictures:** the [Copernicus Data Space](https://dataspace.copernicus.eu/) OData catalogue (Sentinel data is free and open; searching and quicklooks need no account) and [Earth Search](https://earth-search.aws.element84.com/v1) for Landsat (USGS data, public domain). Each run sends one search per satellite family and saves the answer for an hour in `data/catalogue/`, so repeat runs ask nothing. If a catalogue can't be reached, its passes are marked "not checked" and everything else still works.
 
+- **Radar plans:** ESA's [Sentinel-1 acquisition plans](https://sentinels.copernicus.eu/copernicus/sentinel-1/acquisition-plans): free KML files, no account, about 20 days ahead. The list is asked at most twice a day, and each plan file (a few MB) is downloaded once and saved in `data/plans/`. If ESA can't be reached, upcoming passes just say *upcoming*.
 - **Wide-view pictures:** [NASA CMR](https://cmr.earthdata.nasa.gov/search/) (Aqua MODIS `MYD021KM`, NOAA-20 and NOAA-21 VIIRS `VJ102IMG`/`VJ202IMG`) and [NASA Worldview](https://worldview.earthdata.nasa.gov/) links. NASA data is free and open.
 - **Buoys and stations:** NOAA's [National Data Buoy Center](https://www.ndbc.noaa.gov/) list of active stations (US government data, public domain), saved for a day in `data/targets/`; if NOAA can't be reached, the saved list is used.
 - **Aircraft:** [adsb.lol](https://adsb.lol), community-run, data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Keyless use has a small daily limit per computer (shared with any other tool you run, such as Ionosphere-X), so each map build asks once and the answer is reused for 5 minutes. If adsb.lol says no, the map is built without aircraft and adsb.lol isn't asked again for an hour. The centre sent to adsb.lol is rounded to 0.1 degree (about 11 km), so a point you type is never sent exactly.

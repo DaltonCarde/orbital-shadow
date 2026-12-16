@@ -4,6 +4,7 @@ Turns raw catalogue records into Products, groups them into pictures, and checks
 each picture's real outline (its footprint) instead of the predicted strip.
 """
 import re
+import xml.etree.ElementTree as ET
 from collections import Counter, namedtuple
 from datetime import datetime, timedelta, timezone
 
@@ -11,8 +12,13 @@ from datetime import datetime, timedelta, timezone
 # kind: GRD/SLC/RAW/OCN (radar), L1C/L2A (Sentinel-2), L2 (Landsat). mode: IW/EW (radar only).
 Product = namedtuple("Product", "satellite group start name kind mode footprint quicklook link")
 # status: imaged (a ship is inside a picture), missed (pictures taken, ships outside them),
-# none (nothing taken), pending (too recent: the catalogue may not have it yet).
+# none (nothing taken), pending (too recent: the catalogue may not have it yet),
+# unchecked (set by report.past_checks when the catalogue couldn't be reached).
 Check = namedtuple("Check", "status pictures in_picture")  # in_picture: {mmsi: Product holding that ship}
+# One datatake ESA plans for a Sentinel-1 satellite: when, which mode, and the ground it will cover.
+Plan = namedtuple("Plan", "satellite start stop mode footprint")
+KML = "{http://www.opengis.net/kml/2.2}"
+PLAN_SLACK = timedelta(seconds=60)  # a ship passed just before or after a datatake's ends still counts
 
 FAMILIES = ("SENTINEL-1", "SENTINEL-2", "LANDSAT", "MODIS", "VIIRS")
 # NASA file name start -> satellite, family, NASA Worldview true-colour layer (Worldview needs no login).
@@ -45,7 +51,9 @@ def family_of(satellite):
 
 
 def parse_time(text):
-    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
+    """An ISO time as UTC; one without a zone (like ESA's plans) is taken as UTC, never as the computer's local time."""
+    t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
 
 
 def centre(footprint):
@@ -142,6 +150,55 @@ def inside(lat, lon, footprint):
         if hit:
             return True
     return False
+
+
+def read_plan(text):
+    """ESA's Sentinel-1 acquisition plan (KML) -> (covered from, covered to, [Plan]). Times are UTC.
+
+    A ring that jumps across the 180th meridian gets 360 added to its western longitudes, so plan_status can
+    test a point at lon and lon + 360 with the plain lat/lon `inside`. A datatake that can't be read is skipped;
+    a file with none readable is an error.
+    """
+    try:
+        root = ET.fromstring(text)
+        span = re.match(r"Planned from (\S+) to (\S+)", root.findtext(f"{KML}Document/{KML}name") or "")
+        if not span:
+            raise ValueError("no 'Planned from ... to ...' name")
+        start, end = parse_time(span[1]), parse_time(span[2])
+    except (ET.ParseError, ValueError) as err:
+        raise ValueError(f"ESA's acquisition plan is not in the expected shape: {err!r}") from err
+    plans, marks = [], list(root.iter(f"{KML}Placemark"))
+    for mark in marks:
+        data = {d.get("name"): d.findtext(f"{KML}value") for d in mark.iter(f"{KML}Data")}
+        try:
+            ring = [[float(v) for v in xyz.split(",")[:2]] for xyz in mark.findtext(f".//{KML}coordinates").split()]
+            if len(ring) < 3:
+                raise ValueError("an outline needs at least 3 points")
+            if any(abs(a[0] - b[0]) > 180 for a, b in zip(ring, ring[1:])):  # an edge jumps the 180th meridian
+                ring = [[x + 360 if x < 0 else x, y] for x, y in ring]
+            plans.append(Plan("SENTINEL-" + data["SatelliteId"][1:], parse_time(data["ObservationTimeStart"]),
+                              parse_time(data["ObservationTimeStop"]), data["Mode"],
+                              {"type": "Polygon", "coordinates": [ring]}))
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            continue  # one odd datatake (a point, a missing time) shouldn't throw away the whole plan
+    if marks and not plans:
+        raise ValueError("ESA's acquisition plan has datatakes, but none could be read")
+    return start, end, plans
+
+
+def plan_status(p, plans, covered, where=None):
+    """For a future pass: how many of its ships lie inside a datatake ESA plans for that moment, or None when no
+    plan covers the pass time (or it isn't a Sentinel-1 pass). `covered` is {satellite: (from, to)}."""
+    window = covered.get(p.satellite)
+    if not window or not window[0] <= p.time <= window[1]:
+        return None
+    mine = [x for x in plans if x.satellite == p.satellite]
+    count = 0
+    for ship, when, _ in p.ships:
+        lat, lon = (where and where(ship, when)) or (ship["lat"], ship["lon"])
+        count += any(x.start - PLAN_SLACK <= when <= x.stop + PLAN_SLACK
+                     and (inside(lat, lon, x.footprint) or inside(lat, lon + 360, x.footprint)) for x in mine)
+    return count
 
 
 # Which file to show for a ship: one with a quicklook, and radar GRD (the ready-to-view picture) first.

@@ -135,8 +135,9 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.
 .pass .sat-name { font-weight: 500; overflow-wrap: anywhere; }
 .pass .meta { color: var(--muted); font-size: 12px; grid-column: 2; }
 .badge { font-size: 11px; padding: 1px 8px; border-radius: var(--radius-control); border: 1px solid currentColor; white-space: nowrap; grid-row: span 2; }
-.badge.imaged { color: var(--imaged); } .badge.missed { color: var(--missed); } .badge.none { color: var(--muted); }
-.badge.pending { color: var(--warning); } .badge.next { color: var(--accent); } .badge.overhead { color: var(--warning); }
+.badge.imaged { color: var(--imaged); } .badge.missed { color: var(--missed); } .badge.none, .badge.unchecked { color: var(--muted); }
+.badge.pending { color: var(--warning); } .badge.next { color: var(--accent); }
+.badge.planned { color: var(--imaged); } .badge.unplanned { color: var(--muted); } .badge.overhead { color: var(--warning); }
 .badge.reach { color: var(--reach); } .badge.predicted { color: var(--accent); } .badge.dark { color: var(--muted); }
 .empty-list { color: var(--muted); margin: 0; }
 
