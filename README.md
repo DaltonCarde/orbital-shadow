@@ -8,11 +8,11 @@ Then it checks the real image catalogues: was a picture **actually taken** on ea
 
 That answers questions people tracking ships ask every day: *"Is there a free radar picture of this ship from yesterday?"* and *"When does the next one come?"*
 
-> Status: Phase 4. Pass prediction, a check of every past pass against the real catalogues, and an offline map, anywhere on Earth. See [PRD.md](PRD.md).
+> Status: v0.2.0 (Phase 5). Pass prediction, a check of every past pass against the real catalogues, ship tracks replayed at picture time, and an offline map with a live World view. See [PRD.md](PRD.md).
 
-![OrbitalShadow map: Baltic ships, a Sentinel-1 radar strip in orange, and the real picture outlines inside it, with only the ships inside those outlines in green](docs/demo.jpg)
+![OrbitalShadow map: Baltic ships in green inside the outlines of the real satellite pictures from the last 48 hours, with the region switcher, a live countdown to the next pass and the list of passes](docs/demo.jpg)
 
-*The demo map (`python -m orbital_shadow.webmap --demo`). The orange band is where Sentinel-1D **could** look on 16 Dec at 04:16 UTC. Its strip covered 133 ships, but ESA's real IW picture (the outlined slices) is narrower, so only 69 ships (green) were really photographed.*
+*The demo map (`python -m orbital_shadow.webmap --demo`). The faint outlines are pictures ESA really took over the Baltic in the 48 hours before 16 Dec 18:33 UTC; every ship sat inside at least one. The top bar switches to the World view or to Tampa, and counts down to the next pass. Pick a pass to see how a strip and its real pictures differ: Sentinel-1D's strip covered 268 ships, but its real picture held only 41.*
 
 **[Try the demo map in your browser](https://daltoncarde.github.io/orbital-shadow/)**: nothing to install. (The link works once the repository is on GitHub with Pages turned on.)
 
@@ -54,6 +54,8 @@ python -m venv .venv
 .venv\Scripts\python.exe -m orbital_shadow.webmap --demo            # data/demo_map.html from the saved snapshot, no internet
 .venv\Scripts\python.exe -m orbital_shadow.report --region strait-of-hormuz --past   # another preset area
 .venv\Scripts\python.exe -m orbital_shadow.webmap --lat 27.6 --lon -82.8            # data/map-custom.html around any point
+.venv\Scripts\python.exe -m orbital_shadow.webmap --regions tampa-gulf,panama       # more regions in the same page
+.venv\Scripts\python.exe -m orbital_shadow.shiplog                # save one check of Baltic ship positions
 .venv\Scripts\python.exe -m unittest discover tests               # offline self-tests
 ```
 
@@ -116,18 +118,29 @@ SENTINEL-1D      2026-12-16 15:32  -          269          -  not in the catalog
 - **browser:** opens the full picture in [Copernicus Browser](https://browser.dataspace.copernicus.eu/). It first asks you to log in or click "use anonymously" (which means accepting its cookie terms). Downloading full products needs a free Copernicus account.
 - **Landsat:** yes/no plus a USGS link only. Its previews need a USGS login, and Baltic December scenes don't exist (the sun is too low).
 
-With `--mmsi`, the past view uses the ship's position **now**. That's reliable for an anchored or moored ship and rough for one that was moving. Ship history comes in Phase 5.
+### Ship history and AIS silence
+
+Every live `report` or `webmap` run in the Baltic (and `python -m orbital_shadow.shiplog`) adds the new ship positions to `data/ships.jsonl`, keeping 14 days. Past passes are still found from each ship's latest position, but then each ship is checked against the real picture **where it was when the satellite flew over**, on a straight line between the two positions around that moment (if they are at most 30 minutes apart). A ship that has since sailed out of a pass's strip is not checked for that pass yet. The "Position used" column says which: `interpolated track`, or `latest position` when the log doesn't know.
+
+The map also flags **AIS silence**: a ship that sent no position for 2 hours or more *while we kept checking*, during which a real Sentinel-1 radar picture covered its last (or next) known spot. That's labelled "possible dark ship", not proof: ships also go quiet out of receiver range, or with a broken or switched-off transmitter. Open the radar picture and look near its last spot.
+
+The log only grows when you run the tool: nothing runs in the background. Run it every 10-20 minutes for a few hours to see tracks and silences.
 
 ## The map
 
 `python -m orbital_shadow.webmap` writes `data/map.html`. Double-click to open it in any browser. It's one self-contained file: no server, no map tiles, no outside scripts. Only the quicklook pictures and the "Open in Copernicus Browser", USGS and NASA Worldview links use the internet, and only when you open them.
 
+- **Region switcher:** World, the bundled regions (real pictures), and the other presets, which show passes **predicted** over their centre (not checked against the catalogues; the page tells you the command that checks them). Type any `lat, lon` to get the same for that point.
+- **World view:** every free satellite's ground track and the strip it can see right now, moved by your clock (glowing = can take a picture, dashed = a camera over the night side). The tracks are worked out when the map is built and last 24 hours.
+- **Status line:** a live countdown to the next pass. The demo replays from the moment it was saved ("replaying saved time").
 - **Last 48 h tab:** green outlines are pictures ESA really took. Ships inside one are green; light gray ships were in a strip but not in a picture. Pick a pass from the list to see its strip, its outlines, the quicklook and the links.
 - **Next 24 h tab:** where each satellite can look next (orange = radar, blue = camera, lilac = wide view, pink dotted = commercial radar reach with `--commercial`). Whether ESA switches the sensor on isn't known in advance. A pass overhead right now pulses (not if your system asks for reduced motion).
-- **Click a ship** to list every real picture it was in, with links, and its next strip.
-- **Moving around:** drag or use the arrow keys, zoom with the wheel or the + and - buttons, Esc clears the selection. The page fits phone screens too.
+- **Click a ship** to list every real picture it was in (and which position was used), its logged track as a dashed line, any AIS silence (amber ring), and its next strip.
+- **Quicklooks:** click one to open a large viewer; Previous/Next (or Left/Right) step through every picture piece of that pass.
+- **Export PNG** saves the map as a picture; **Copy summary** copies the headline sentence.
+- **Keys:** on the map, the arrow keys move and + and - zoom; elsewhere, Left and Right step through the passes; Esc clears the selection and resets the zoom. The page fits phone screens too.
 - **Old data warning:** if the map was built more than 2 hours ago, an amber line says so.
-- **Demo:** `--demo` builds `data/demo_map.html` from `web/demo_snapshot.json`: a saved snapshot from 2026-12-16 with real ship positions (ship numbers replaced by 1, 2, 3...), real orbits and real ESA pictures. GitHub Actions publishes it to Pages on every push (`.github/workflows/pages.yml`). `--snapshot` refreshes the snapshot from live data.
+- **Demo:** `--demo` builds `data/demo_map.html` from `web/demo_snapshot.json`: a saved snapshot from 2026-12-16 with the Baltic (real ship positions and their logged tracks, ship numbers replaced by 1, 2, 3...) and Tampa (NOAA stations and adsb.lol aircraft, numbered A1, A2...), real orbits and real ESA, USGS and NASA pictures. GitHub Actions publishes it to Pages on every push (`.github/workflows/pages.yml`). `--snapshot` refreshes the snapshot from live data.
 
 ## How it works
 
@@ -139,8 +152,9 @@ With `--mmsi`, the past view uses the ship's position **now**. That's reliable f
 | Passes | `orbital_shadow/passes.py` | Finds when each satellite flies near the ships, then checks each ship second by second: is it inside the strip, on the right side, with enough sun? |
 | Catalogue | `orbital_shadow/catalogue.py` | Groups catalogue files into pictures, matches them to passes, and checks each ship against the picture's real outline |
 | Report | `orbital_shadow/report.py` | The command you run |
+| Ship log | `orbital_shadow/shiplog.py` | Saves ship positions, replays where a ship was at picture time, finds AIS silences |
 | Validate | `orbital_shadow/validate.py` | Scores the predictions against real pictures at two test points |
-| Map | `orbital_shadow/webmap.py` + `web/template.html` | Packs ships, strips and real picture outlines into one offline HTML page |
+| Map | `orbital_shadow/webmap.py` + `web/` (`template.html`, `style.css`, `app.js`, `world.js`, `main.js`) | Packs regions, world tracks, ships, strips and real picture outlines into one offline HTML page |
 
 ### The picture strips
 
@@ -173,8 +187,8 @@ Positions come from ship transponders (AIS). Ships can switch them off, and the 
 1. Phase 1: pass prediction and report (done)
 2. Phase 2: check each pass against the catalogues and link the free picture (done)
 3. Phase 3: offline map of ships, strips and real picture outlines, with a demo on GitHub Pages (done)
-4. Phase 4: anywhere on Earth (`--region`, `--lat/--lon`), NOAA buoys and adsb.lol aircraft, NASA MODIS/VIIRS, commercial radar reach (now)
-5. Phase 5: ship history, so past passes use where the ship really was
+4. Phase 4: anywhere on Earth (`--region`, `--lat/--lon`), NOAA buoys and adsb.lol aircraft, NASA MODIS/VIIRS, commercial radar reach (done)
+5. Phase 5 (v0.2.0): ship history replayed at picture time, AIS silence under radar pictures, World view and region switcher (now)
 
 ## License
 
