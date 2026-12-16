@@ -46,4 +46,11 @@ SATELLITES = {
     "NOAA 20 (JPSS-1)": VIIRS,
     "NOAA 21 (JPSS-2)": VIIRS,
 }
+# Commercial radar fleets (ICEYE, Capella, Umbra; about 80 satellites at 500-600 km). Their pictures are sold to
+# order and their catalogues need an account, so we can only show how far each could look: a "reach" strip, never
+# a confirmed picture. They roll to look left or right, out to about 45 deg incidence.
+# shortcut: the ~100 km gap straight under the track (radar can't look straight down) is drawn as reachable.
+REACH = Sat("reach", 0.0, ground_offset_km(45.0, 550), "both", -90.0)
+COMMERCIAL_NAMES = ["ICEYE", "CAPELLA", "UMBRA"]  # CelesTrak name searches; every object found gets REACH
+
 CELESTRAK_NAMES = ["SENTINEL-1", "SENTINEL-2", "LANDSAT", "AQUA", "NOAA 20", "NOAA 21"]  # name searches that cover every satellite above

@@ -81,6 +81,25 @@ class Demo(unittest.TestCase):
         self.assertNotIn("/*LAND*/null", html)
 
 
+class Commercial(unittest.TestCase):
+    def test_reach_strips_are_upcoming_potential_and_never_counted(self):
+        snap = json.loads((webmap.WEB_DIR / webmap.SNAPSHOT_FILE).read_text(encoding="utf-8"))
+        now = catalogue.parse_time(snap["now"])
+        ships = [{"mmsi": n, "lat": lat, "lon": lon, "sog": sog, "time": 0} for n, lat, lon, sog in snap["ships"]]
+        fake = {**next(r for r in snap["orbits"] if r["OBJECT_NAME"] == "SENTINEL-1C"), "OBJECT_NAME": "ICEYE-TEST"}
+        with NO_NETWORK, mock.patch("sys.stderr"):
+            plain = webmap.build(ships, snap["orbits"], snap["catalogue"], now)
+            data = webmap.build(ships, snap["orbits"], snap["catalogue"], now, commercial_records=[fake])
+        reach = [p for p in data["passes"] if p["sat"] == "ICEYE-TEST"]
+        self.assertTrue(reach)
+        self.assertEqual({(p["kind"], p["status"], p["when"]) for p in reach}, {("reach", "reach", "next")})
+        self.assertTrue(all("pictures" not in p for p in reach))
+        self.assertEqual(data["passes"][:len(plain["passes"])], plain["passes"])  # the free passes are unchanged
+        self.assertEqual([s[4] for s in data["ships"]], [s[4] for s in plain["ships"]])  # no picture claimed
+        first = len(plain["passes"])
+        self.assertTrue(any(n >= first for s in data["ships"] for n in s[5]))  # ships know which reach strips cover them
+
+
 class Embedding(unittest.TestCase):
     def test_data_cannot_close_the_script_tag(self):
         html = webmap.render({"name": "</script><script>alert(1)</script>"}, [], "/*DATA*/null /*LAND*/null")

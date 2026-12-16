@@ -25,22 +25,22 @@ RESULT = {"imaged": "imaged", "missed": "picture taken, ships outside it", "none
 SHIP_RESULT = {**RESULT, "imaged": "in the picture", "missed": "picture taken, ship outside it"}
 
 
-def all_passes(ships, now, hours, records=None):
+def all_passes(ships, now, hours, records=None, catalog=SATELLITES):
     """Passes over the ships from just before `now` for `hours`; orbit records are downloaded unless given."""
     records = fetch.orbits() if records is None else records
     for r in records:
-        if r.get("OBJECT_NAME") in SATELLITES:
+        if r.get("OBJECT_NAME") in catalog:
             epoch = datetime.fromisoformat(r["EPOCH"]).replace(tzinfo=timezone.utc)
             if (now - epoch).days > MAX_ORBIT_AGE_DAYS:
                 print(f"warning: {r['OBJECT_NAME']} orbit is {(now - epoch).days} days old; passes may be off", file=sys.stderr)
-    sats = passes.load(records, SATELLITES)
-    missing = sorted(set(SATELLITES) - set(sats))
+    sats = passes.load(records, catalog)
+    missing = sorted(set(catalog) - set(sats))
     if missing:
         print(f"warning: no orbit found for {', '.join(missing)}", file=sys.stderr)
     found = []
     start = now - timedelta(seconds=NOW_WINDOW_S)  # a little early, so one already overhead still shows
     for name, satrec in sats.items():
-        found += passes.find_passes(name, SATELLITES[name], passes.subpoint_of(satrec), ships, start, hours)
+        found += passes.find_passes(name, catalog[name], passes.subpoint_of(satrec), ships, start, hours)
     return sorted(found, key=lambda p: p.time)
 
 

@@ -8,7 +8,7 @@ Then it checks the real image catalogues: was a picture **actually taken** on ea
 
 That answers questions people tracking ships ask every day: *"Is there a free radar picture of this ship from yesterday?"* and *"When does the next one come?"*
 
-> Status: Phase 3. Pass prediction, a check of every past pass against the real catalogues, and an offline map. See [PRD.md](PRD.md).
+> Status: Phase 4. Pass prediction, a check of every past pass against the real catalogues, and an offline map, anywhere on Earth. See [PRD.md](PRD.md).
 
 ![OrbitalShadow map: Baltic ships, a Sentinel-1 radar strip in orange, and the real picture outlines inside it, with only the ships inside those outlines in green](docs/demo.jpg)
 
@@ -92,6 +92,10 @@ Their pixels are 375 m (VIIRS) to 1 km (MODIS) wide, so most ships are smaller t
 
 Left out: Terra (MODIS) and Suomi NPP (VIIRS). NASA's catalogue had no pictures from either over Tampa in the 36 hours to 2026-12-16 12:00 UTC.
 
+### Commercial radar reach: `--commercial` (map only)
+
+`python -m orbital_shadow.webmap --region tampa-gulf --commercial` adds the next 24 h of passes by about 80 commercial radar satellites from ICEYE, Capella and Umbra (orbits from CelesTrak). On the map they stay hidden until you press **Commercial radar**, and each one is marked **potential reach**: the pink dotted strip shows how far that satellite *could* look (out to about 45 degrees incidence, on either side). It is never a confirmed picture: these companies take pictures to order, their catalogues need an account, and whether a picture was taken is not public. They never count towards the headline numbers.
+
 ### Looking back: `--past`
 
 ```
@@ -112,14 +116,14 @@ SENTINEL-1D      2026-12-16 15:32  -          269          -  not in the catalog
 - **browser:** opens the full picture in [Copernicus Browser](https://browser.dataspace.copernicus.eu/). It first asks you to log in or click "use anonymously" (which means accepting its cookie terms). Downloading full products needs a free Copernicus account.
 - **Landsat:** yes/no plus a USGS link only. Its previews need a USGS login, and Baltic December scenes don't exist (the sun is too low).
 
-With `--mmsi`, the past view uses the ship's position **now**. That's reliable for an anchored or moored ship and rough for one that was moving. Ship history comes in Phase 4.
+With `--mmsi`, the past view uses the ship's position **now**. That's reliable for an anchored or moored ship and rough for one that was moving. Ship history comes in Phase 5.
 
 ## The map
 
-`python -m orbital_shadow.webmap` writes `data/map.html`. Double-click to open it in any browser. It's one self-contained file: no server, no map tiles, no outside scripts. Only the quicklook pictures and the "Open in Copernicus Browser" links use the internet, and only when you open them.
+`python -m orbital_shadow.webmap` writes `data/map.html`. Double-click to open it in any browser. It's one self-contained file: no server, no map tiles, no outside scripts. Only the quicklook pictures and the "Open in Copernicus Browser", USGS and NASA Worldview links use the internet, and only when you open them.
 
 - **Last 48 h tab:** green outlines are pictures ESA really took. Ships inside one are green; light gray ships were in a strip but not in a picture. Pick a pass from the list to see its strip, its outlines, the quicklook and the links.
-- **Next 24 h tab:** where each satellite can look next (orange = radar, blue = camera). Whether ESA switches the sensor on isn't known in advance. A pass overhead right now pulses (not if your system asks for reduced motion).
+- **Next 24 h tab:** where each satellite can look next (orange = radar, blue = camera, lilac = wide view, pink dotted = commercial radar reach with `--commercial`). Whether ESA switches the sensor on isn't known in advance. A pass overhead right now pulses (not if your system asks for reduced motion).
 - **Click a ship** to list every real picture it was in, with links, and its next strip.
 - **Moving around:** drag or use the arrow keys, zoom with the wheel or the + and - buttons, Esc clears the selection. The page fits phone screens too.
 - **Old data warning:** if the map was built more than 2 hours ago, an amber line says so.
@@ -145,6 +149,9 @@ With `--mmsi`, the past view uses the ship's position **now**. That's reliable f
 | Sentinel-1C, 1D | Radar (sees through clouds and darkness) | 213-637 km to the **right** of its path (IW and EW modes) | No |
 | Sentinel-2A, 2B, 2C | Camera | 290 km, centered | 5 degrees or higher |
 | Landsat 8, 9 | Camera | 185 km, centered | 15 degrees or higher (free Level-2 images) |
+| Aqua (MODIS) | Wide-view camera, 1 km pixels | 2330 km, centered | No (heat bands work at night) |
+| NOAA-20, NOAA-21 (VIIRS) | Wide-view camera, 375 m pixels | 3040 km, centered | No |
+| ICEYE, Capella, Umbra (`--commercial`) | Commercial radar, **potential reach only** | Up to about 600 km on either side | No |
 
 Radar satellites look sideways, so a ship right under one is **not** in its picture. Sentinel-1A is left out because ESA's catalogue showed no Baltic images from it in the past 30 days.
 
@@ -165,8 +172,9 @@ Positions come from ship transponders (AIS). Ships can switch them off, and the 
 
 1. Phase 1: pass prediction and report (done)
 2. Phase 2: check each pass against the catalogues and link the free picture (done)
-3. Phase 3: offline map of ships, strips and real picture outlines, with a demo on GitHub Pages (now)
-4. Phase 4: ship history, so past passes use where the ship really was, plus optional adsb.lol aircraft snapshots
+3. Phase 3: offline map of ships, strips and real picture outlines, with a demo on GitHub Pages (done)
+4. Phase 4: anywhere on Earth (`--region`, `--lat/--lon`), NOAA buoys and adsb.lol aircraft, NASA MODIS/VIIRS, commercial radar reach (now)
+5. Phase 5: ship history, so past passes use where the ship really was
 
 ## License
 

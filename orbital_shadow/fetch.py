@@ -69,8 +69,8 @@ def older_than(path, seconds):
     return not path.exists() or time.time() - path.stat().st_mtime > seconds
 
 
-def orbits(cache_dir=CACHE_DIR):
-    """Orbit records (CelesTrak OMM JSON) for every watched satellite, downloaded at most once per 2 h.
+def orbits(cache_dir=CACHE_DIR, names=CELESTRAK_NAMES):
+    """Orbit records (CelesTrak OMM JSON) from each name search in `names`, downloaded at most once per 2 h.
 
     CelesTrak firewalls IPs that keep hitting errors, so after one failed download nothing more is
     asked this run, and a `celestrak.failed` marker stops any run from asking again for 2 h. An older saved
@@ -80,7 +80,7 @@ def orbits(cache_dir=CACHE_DIR):
     cache_dir.mkdir(parents=True, exist_ok=True)
     failed = cache_dir / "celestrak.failed"
     gave_up = not older_than(failed, ORBIT_MAX_AGE_S)
-    for name in CELESTRAK_NAMES:
+    for name in names:
         path = cache_dir / f"{name}.json"
         if not gave_up and older_than(path, ORBIT_MAX_AGE_S):
             try:

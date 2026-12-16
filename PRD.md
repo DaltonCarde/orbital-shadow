@@ -16,18 +16,21 @@ A local-first, open-source tool that:
 
 ## Non-goals
 - Spy or military satellites: their orbits and sensors aren't public, and "who is watching you now" mostly helps people hide.
-- Commercial SAR (ICEYE, Capella, Umbra) in Phase 1: they point wherever customers pay, so only "could reach" is knowable. Maybe later, clearly labeled as potential reach.
+- Confirmed commercial SAR pictures (ICEYE, Capella, Umbra): they point wherever customers pay and their catalogues need an account, so only "could reach" is knowable. Phase 4 shows that, opt-in and labeled as potential reach.
 - Paid data, accounts, or cloud hosting.
 
 ## Data sources
 | Source | What | Limits and rules |
 |--------|------|------------------|
-| CelesTrak `gp.php?NAME=...&FORMAT=json` | Orbit records (OMM) for SENTINEL-1, SENTINEL-2, LANDSAT | Updates every 2 h. Download at most once per 2 h; never retry a 403/404; 50 errors in 2 h gets the IP firewalled |
+| CelesTrak `gp.php?NAME=...&FORMAT=json` | Orbit records (OMM) for SENTINEL-1, SENTINEL-2, LANDSAT, AQUA, NOAA 20, NOAA 21 | Updates every 2 h. Download at most once per 2 h; never retry a 403/404; 50 errors in 2 h gets the IP firewalled |
 | Digitraffic `meri.digitraffic.fi/api/ais/v1/locations` | Live Baltic ship positions (about 880 ships, median about 2 min old) | CC BY 4.0 with credit. `Digitraffic-User` header (app name, no personal info), gzip. 60 requests/min per IP without the header, more with it. Content cached 60 s |
 | Copernicus Data Space OData catalogue `catalogue.dataspace.copernicus.eu/odata/v1/Products` | Real Sentinel pictures by place and time, with `GeoFootprint` outlines and quicklooks (`Assets(<id>)/$value`, no login) | Search needs no key. No published per-minute limit for anonymous search (the quotas page lists account limits only: 2000/min applies to S3). `$top` max 1000 (default 20), `$skip` max 10 000. We send one search per family per run, cached 1 h |
 | Earth Search STAC `landsat-c2-l2` | Real Landsat pictures | Free search, no key, no rate-limit headers seen. Level-2 scenes appear about 11 days after the pass. Thumbnails sit in a requester-pays bucket, and USGS previews need a login, so there's a link only |
 | Copernicus Browser `browser.dataspace.copernicus.eu/?lat=&lng=&zoom=&datasetId=&fromTime=&toTime=` | Viewing a picture | Dataset IDs checked in the app (2026-12-16): `S1_CDAS_{IW,EW}_{VVVH,HHHV,VV,HH}`, `S2_L1C_CDAS`, `S2_L2A_CDAS`. Asks to log in or "use anonymously" (cookie terms) first |
-| adsb.lol `/v2/point` | Aircraft, optional | 500 requests/day per IP, **shared with Ionosphere-X**: on-demand snapshots only (Phase 4) |
+| adsb.lol `/v2/point/{lat}/{lon}/{nm}` | Aircraft, context only (never counted) | Small keyless daily limit per IP, **shared with Ionosphere-X**: one request per map build, cached 5 min. ODbL 1.0 |
+| NOAA NDBC `activestations.xml` | Buoys and coastal stations, used as targets where there is no keyless ship feed | Public domain, cached 24 h |
+| NASA CMR `granules.json` | Real MODIS (Aqua `MYD021KM`) and VIIRS (NOAA-20/21 `VJ102IMG`/`VJ202IMG`) pictures with outlines | No key. `page_size` max 2000; one search per collection per run, cached 1 h. Links go to NASA Worldview (no login) |
+| CelesTrak `NAME=ICEYE`, `CAPELLA`, `UMBRA` | Commercial radar orbits, only with `webmap --commercial` | Same 2 h rule and failure marker as the other orbits |
 
 ## Definitions
 - **Picture strip:** the band of ground a sensor sees, as distances sideways from the point under the satellite. Sentinel-1: 213-637 km to the right (IW 29.1-46.0 and EW 18.9-47.0 degree incidence from 693 km). Sentinel-2: 145 km each side. Landsat: 92.5 km each side.
@@ -82,11 +85,12 @@ data/            orbit and catalogue caches, previews, later history (git-ignore
 2. **Catalogue check** (done): `report --past`, ship-in-outline check, quicklooks, `validate`
    - *2b (optional):* ESA's Sentinel-1 acquisition plans, about 12 days ahead, to turn "next pass" into "next confirmed picture"
 3. **Offline map** (done): `webmap` writes `data/map.html` with ships, the last 48 h of real picture outlines (ship-in-outline colouring) and the next 24 h of strips; `--demo` builds the same page from a saved snapshot for GitHub Pages
-4. **Ship history + aircraft:** save positions so past passes use where the ship really was; optional adsb.lol snapshot on demand
+4. **Global** (done): `--region` presets and `--lat/--lon`; NOAA buoys and adsb.lol aircraft outside the Baltic; NASA CMR MODIS/VIIRS; opt-in commercial radar reach on the map (aisstream skipped: it needs a key)
+5. **Ship history:** save positions so past passes use where the ship really was
 
 ## Risks
 - Predicted ≠ imaged: ESA's acquisition plans skip passes. Phase 2 shows this for past passes; future passes still show "could image".
-- Past ship positions: `--past --mmsi` and the map use where each ship is now (Phase 4 fixes this).
+- Past ship positions: `--past --mmsi` and the map use where each ship is now (Phase 5 fixes this).
 - Catalogue outages: if Copernicus can't be reached, `--past` and the live map stop with an error (seen once on 2026-12-16 for about 20 minutes). The demo map is unaffected.
 - Moving ships: future passes assume a ship stays put, which is fine for anchored ships but rough for ones under way.
 - Coverage: Digitraffic covers the Baltic around Finland only, and ships can turn AIS off.

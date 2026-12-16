@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from orbital_shadow import catalogue, fetch, geo, passes, regions, report
-from orbital_shadow.satellites import SATELLITES
+from orbital_shadow.satellites import COMMERCIAL_NAMES, REACH, SATELLITES
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 MAP_FILE, DEMO_FILE, SNAPSHOT_FILE = "map.html", "demo_map.html", "demo_snapshot.json"
@@ -48,12 +48,14 @@ def outline(footprint):
     return [[round(p[1], 3), round(p[0], 3)] for p in ring]
 
 
-def pass_entry(p, sat_math, when, result=None, now=None):
-    entry = {"sat": p.satellite, "kind": SATELLITES[p.satellite].kind, "t": f"{p.time:%Y-%m-%dT%H:%M:%SZ}",
-             "when": when, "strip": strip(SATELLITES[p.satellite], sat_math[p.satellite], p.time),
-             "in_strip": len(p.ships), "dark": p.dark}
+def pass_entry(p, sat_math, when, result=None, now=None, catalog=SATELLITES):
+    sat = catalog[p.satellite]
+    entry = {"sat": p.satellite, "kind": sat.kind, "t": f"{p.time:%Y-%m-%dT%H:%M:%SZ}",
+             "when": when, "strip": strip(sat, sat_math[p.satellite], p.time), "in_strip": len(p.ships), "dark": p.dark}
     if result is None:
-        entry["status"] = "overhead" if abs((p.time - now).total_seconds()) <= report.NOW_WINDOW_S else "next"
+        # reach = potential coverage only: nobody can check whether a commercial picture was taken
+        entry["status"] = ("reach" if sat.kind == "reach" else
+                           "overhead" if abs((p.time - now).total_seconds()) <= report.NOW_WINDOW_S else "next")
         return entry
     holders = {}
     for x in result.in_picture.values():
@@ -68,8 +70,10 @@ def pass_entry(p, sat_math, when, result=None, now=None):
             "in_picture": len(result.in_picture), "pictures": shown}
 
 
-def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None, region=regions.REGIONS["baltic"]):
-    """Everything the page draws, as plain lists and dicts. `ids` replaces MMSIs (the demo uses made-up ones)."""
+def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None, region=regions.REGIONS["baltic"],
+          commercial_records=()):
+    """Everything the page draws, as plain lists and dicts. `ids` replaces MMSIs (the demo uses made-up ones).
+    `commercial_records` (orbits of ICEYE, Capella, Umbra) add upcoming reach strips: potential coverage only."""
     sat_math = {name: passes.subpoint_of(s) for name, s in passes.load(orbit_records, SATELLITES).items()}
     # Aircraft fly about 15 km a minute: where one is now says nothing about a pass hours away, so they are
     # drawn for context (under a strip overhead now, say) but never counted.
@@ -78,6 +82,12 @@ def build(ships, orbit_records, catalogue_records, now, notice=None, ids=None, r
     upcoming = [p for p in report.all_passes(still, now, NEXT_HOURS, orbit_records) if p.ships]
     entries = [pass_entry(p, sat_math, "past", result) for p, result in past]
     entries += [pass_entry(p, sat_math, "next", now=now) for p in upcoming]
+    if commercial_records:
+        reach = {r["OBJECT_NAME"]: REACH for r in commercial_records}
+        sat_math.update((n, passes.subpoint_of(s)) for n, s in passes.load(commercial_records, reach).items())
+        more = [p for p in report.all_passes(still, now, NEXT_HOURS, commercial_records, reach) if p.ships]
+        entries += [pass_entry(p, sat_math, "next", now=now, catalog=reach) for p in more]
+        upcoming += more
     pictured = {}
     for n, (_, result) in enumerate(past):
         for mmsi in result.in_picture:
@@ -195,7 +205,7 @@ def map_file(region):
     return MAP_FILE if region.name == "baltic" else f"map-{region.name}.html"
 
 
-def write_map(data_dir=fetch.DATA_DIR, web_dir=WEB_DIR, demo=False, region=regions.REGIONS["baltic"]):
+def write_map(data_dir=fetch.DATA_DIR, web_dir=WEB_DIR, demo=False, region=regions.REGIONS["baltic"], commercial=False):
     """Build data_dir/map.html (map-<region>.html elsewhere, demo_map.html from the snapshot); return its path."""
     if demo:
         data = from_snapshot(json.loads((web_dir / SNAPSHOT_FILE).read_text(encoding="utf-8")))
@@ -204,7 +214,8 @@ def write_map(data_dir=fetch.DATA_DIR, web_dir=WEB_DIR, demo=False, region=regio
         ships = regions.targets(region, planes=True)
         if not ships:
             raise ValueError("Digitraffic sent no ship positions")
-        data = build(ships, fetch.orbits(), None, now, region=region)
+        extra = fetch.orbits(names=COMMERCIAL_NAMES) if commercial else ()
+        data = build(ships, fetch.orbits(), None, now, region=region, commercial_records=extra)
     html = render(data, land_for(region, web_dir), (web_dir / "template.html").read_text(encoding="utf-8"))
     data_dir.mkdir(parents=True, exist_ok=True)
     out = data_dir / (DEMO_FILE if demo else map_file(region))
@@ -219,6 +230,9 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--demo", action="store_true", help="build data/demo_map.html from the saved snapshot")
     group.add_argument("--snapshot", action="store_true", help="refresh web/demo_snapshot.json from live data")
+    group.add_argument("--commercial", action="store_true",
+                       help="add reach strips of commercial radar satellites (ICEYE, Capella, Umbra) for the next "
+                            "24 h: where they could look, never a confirmed picture")
     regions.add_arguments(parser)
     args = parser.parse_args(argv)
     region = regions.from_args(parser, args)
@@ -230,7 +244,7 @@ def main(argv=None):
             path.write_text(json.dumps(snapshot(datetime.now(timezone.utc)), separators=(",", ":")), encoding="utf-8")
             print(f"Snapshot written to {path}")
             return 0
-        path = write_map(demo=args.demo, region=region)
+        path = write_map(demo=args.demo, region=region, commercial=args.commercial)
     except (*fetch.NETWORK_ERRORS, ValueError, KeyError, fetch.RateLimited) as err:
         print(f"Could not build the map: {err}", file=sys.stderr)
         return 2

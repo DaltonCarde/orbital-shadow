@@ -10,7 +10,7 @@
   /* same data-terminal style as Ionosphere-X: dark cards, colour only on data, 1px accent on selection */
   --ground: #171719; --surface: #131217; --raised: #212023; --border: #222224; --control: #3a3a3e;
   --text: #ffffff; --muted: #8a8c92; --accent: #4a8ad6; --warning: #d9a441;
-  --radar: #e0884a; --optical: #5cc3d6; --imaged: #4cc38a; --missed: #e5566f; --buoy: #e5c07b; --plane: #b48cf0; --wide: #8f9bd6;
+  --radar: #e0884a; --optical: #5cc3d6; --imaged: #4cc38a; --missed: #e5566f; --buoy: #e5c07b; --plane: #b48cf0; --wide: #8f9bd6; --reach: #d67fa3;
   --sea: #101014; --land: #28272c; --coast: #4a4950; --grid: rgba(255, 255, 255, 0.06);
   --shadow: 0 12px 28px rgba(0, 0, 0, 0.2);
   --radius-card: 6px; --radius-control: 999px; --gap: 24px; --pad: 32px; --control-height: 34px;
@@ -77,6 +77,8 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.
 .strip.optical { fill: var(--optical); stroke: var(--optical); }
 .strip.wide { fill: var(--wide); stroke: var(--wide); fill-opacity: 0; }
 .strip.wide.on { fill-opacity: 0.05; }
+.strip.reach { fill: var(--reach); stroke: var(--reach); fill-opacity: 0; stroke-dasharray: 2 5; }
+.strip.reach.on { fill-opacity: 0.06; }
 .strip.past { stroke-dasharray: 4 4; }
 .strip.on { fill-opacity: 0.16; stroke-opacity: 1; stroke-width: 1.5; }
 .strip.overhead { animation: pulse 1.6s ease-in-out infinite; }
@@ -116,6 +118,7 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.
 .badge { font-size: 11px; padding: 1px 8px; border-radius: var(--radius-control); border: 1px solid currentColor; white-space: nowrap; grid-row: span 2; }
 .badge.imaged { color: var(--imaged); } .badge.missed { color: var(--missed); } .badge.none { color: var(--muted); }
 .badge.pending { color: var(--warning); } .badge.next { color: var(--accent); } .badge.overhead { color: var(--warning); }
+.badge.reach { color: var(--reach); }
 .empty-list { color: var(--muted); margin: 0; }
 
 #detail h3 { font-size: 15px; margin: 0 0 4px; }
@@ -205,7 +208,8 @@ footer p { margin: 0 0 6px; }
       </section>
       <section class="card" aria-labelledby="list-h">
         <div class="card-head"><h2 id="list-h">Passes</h2><span class="muted num" id="list-count"></span>
-          <button class="pill" type="button" id="wide" aria-pressed="false" hidden>Wide view</button></div>
+          <button class="pill" type="button" id="wide" aria-pressed="false" hidden>Wide view</button>
+          <button class="pill" type="button" id="reach" aria-pressed="false" hidden>Commercial radar</button></div>
         <ol class="passes" id="list"></ol>
       </section>
     </aside>
@@ -239,14 +243,15 @@ const NOUN = counted.every((s) => (s[6] || "ship") === "ship") ? "ship" : "targe
 const KIND = { ship: "Ship", point: "Centre point", buoy: "NOAA station", plane: "Aircraft" };
 const label = (s) => s[6] === "point" ? KIND.point : `${KIND[s[6]] || "Ship"} ${s[6] === "plane" && s[7] ? s[7] : s[0]}`;
 const NOUN_CAP = NOUN[0].toUpperCase() + NOUN.slice(1);
-const KIND_NAME = { radar: "Radar", optical: "Camera", wide: "Wide-view camera" };
+const KIND_NAME = { radar: "Radar", optical: "Camera", wide: "Wide-view camera", reach: "Commercial radar" };
 // Sentinel and Landsat pictures are sharp enough to show a ship; the headline numbers count only those.
-const sharp = (p) => p.kind !== "wide";
-// MODIS and VIIRS pass about 8 times a day and cover everything, so their passes are listed only on request.
-let showWide = !DATA.passes.some(sharp);
-const listed = (p) => showWide || sharp(p);
+const sharp = (p) => p.kind === "radar" || p.kind === "optical";
+// MODIS and VIIRS pass about 8 times a day and cover everything, and commercial radar reach is only potential,
+// so both are listed only on request.
+let showWide = !DATA.passes.some(sharp), showReach = false;
+const listed = (p) => sharp(p) || (p.kind === "reach" ? showReach : showWide);
 const STATUS = { imaged: "imaged", missed: `${NOUN}s outside picture`, none: "no picture", pending: "not published yet",
-                 next: "upcoming", overhead: "overhead now" };
+                 next: "upcoming", overhead: "overhead now", reach: "potential reach" };
 const STATUS_LONG = {
   imaged: `The satellite took a picture on this pass, and the ${NOUN}s counted below sit inside it.`,
   missed: `The satellite took a picture on this pass, but none of these ${NOUN}s sit inside its outline.`,
@@ -254,6 +259,8 @@ const STATUS_LONG = {
   pending: "Too recent: the picture may exist but is not in the catalogue yet.",
   next: "A future pass: the strip shows where it can look. Whether the sensor will be switched on is not known yet.",
   overhead: "Overhead about now.",
+  reach: "Potential reach, not a confirmed picture: the strip shows how far this satellite could look if its owner "
+    + "pointed it here. Commercial pictures are taken to order, and whether one was taken is not public.",
 };
 let view = "past", picked = null, pickedShip = null;
 
@@ -378,6 +385,7 @@ function renderLegend() {
     : [["dot", "#cfd2d8", `${NOUN_CAP} in an upcoming strip`], ["dot", "var(--muted)", `${NOUN_CAP} not covered`],
        ["box", "var(--radar)", "Radar strip (Sentinel-1)"], ["box", "var(--optical)", "Camera strip (Sentinel-2, Landsat)"]];
   if (passes.some((p) => p.kind === "wide" && p.when === view)) items.push(["box", "var(--wide)", "Wide-view strip (MODIS, VIIRS)"]);
+  if (showReach && view === "next") items.push(["box", "var(--reach)", "Commercial radar reach (potential, not a picture)"]);
   if (DATA.ships.some((s) => s[6] === "buoy")) items.push(["ring", "var(--buoy)", "NOAA buoy or station (NDBC)"]);
   if (DATA.ships.some((s) => s[6] === "plane")) items.push(["ring", "var(--plane)", "Aircraft now (adsb.lol), not counted"]);
   const legend = $("legend");
@@ -454,7 +462,7 @@ function pickShip(i) {
     const holder = (p.pictures || []).filter((x) => x.ships).sort((a, b) => b.ships - a.ships)[0];
     if (holder) linkRow(box, holder);
   }
-  const next = s[5].map((n) => passes[n]).filter((p) => p.when === "next");
+  const next = s[5].map((n) => passes[n]).filter((p) => p.when === "next" && listed(p));
   if (next.length) h("p", { class: "muted num" }, box, `Next strip over it: ${next[0].sat}, ${when(next[0].t)} UTC.`);
   render();
 }
@@ -538,12 +546,19 @@ $("zin").addEventListener("click", () => zoom(1 / 1.3));
 $("zout").addEventListener("click", () => zoom(1.3));
 $("zfit").addEventListener("click", fitShips);
 $("clear").addEventListener("click", () => pickPass(null));
-$("wide").hidden = !DATA.passes.some((p) => !sharp(p));
+$("wide").hidden = !DATA.passes.some((p) => p.kind === "wide");
 $("wide").setAttribute("aria-pressed", String(showWide));
 $("wide").addEventListener("click", () => {
   showWide = !showWide;
   $("wide").setAttribute("aria-pressed", String(showWide));
   pickPass(null);
+});
+$("reach").hidden = !DATA.passes.some((p) => p.kind === "reach");
+$("reach").addEventListener("click", () => {
+  showReach = !showReach;
+  $("reach").setAttribute("aria-pressed", String(showReach));
+  if (showReach) document.querySelector('.tab[data-view="next"]').click();  // reach strips are only upcoming
+  else pickPass(null);
 });
 document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
   view = b.dataset.view;
@@ -554,10 +569,11 @@ window.addEventListener("resize", applyView);
 
 // ---- header, summary, finding ----
 const pastAll = passes.filter((p) => p.when === "past"), nextAll = passes.filter((p) => p.when === "next");
-const past = pastAll.filter(sharp), next = nextAll.filter(sharp).length ? nextAll.filter(sharp) : nextAll;
+const past = pastAll.filter(sharp), next = nextAll.filter(sharp).length ? nextAll.filter(sharp)
+  : nextAll.filter((p) => p.kind === "wide");
 const inPic = counted.filter((s) => s[4].some((n) => sharp(passes[n]))).length;
 const imaged = past.filter((p) => p.status === "imaged").length;
-const wideImaged = pastAll.filter((p) => !sharp(p) && p.status === "imaged").length;
+const wideImaged = pastAll.filter((p) => p.kind === "wide" && p.status === "imaged").length;
 $("scope").textContent = DATA.region || "Baltic Sea";
 document.querySelectorAll(".noun").forEach((n) => { n.textContent = NOUN; });
 document.querySelectorAll(".noun-pl").forEach((n) => { n.textContent = n.classList.contains("cap") ? NOUN_CAP + "s" : NOUN + "s"; });
