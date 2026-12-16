@@ -1,7 +1,9 @@
 """Offline tests for regions and coordinate mode: boxes, command-line checks, targets and coastline cutting."""
 import argparse
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -83,6 +85,34 @@ class Feeds(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch("orbital_shadow.fetch._get_text", return_value="<html"):
             with self.assertRaises(ValueError):
                 fetch.stations(TAMPA.box, cache_dir=Path(tmp))
+
+    def test_saved_station_list_is_used_when_noaa_is_down(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("orbital_shadow.fetch._get_text", return_value=STATIONS):
+                fetch.stations(TAMPA.box, cache_dir=Path(tmp))
+            old = time.time() - 2 * fetch.STATIONS_MAX_AGE_S
+            os.utime(Path(tmp) / "ndbc_stations.xml", (old, old))
+            with mock.patch("orbital_shadow.fetch._get_text", side_effect=OSError("down")), mock.patch("sys.stderr"):
+                self.assertEqual(len(fetch.stations(TAMPA.box, cache_dir=Path(tmp))), 1)
+
+    def test_adsb_failure_is_not_retried_for_an_hour(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("orbital_shadow.fetch.get_json", side_effect=fetch.RateLimited("429")) as get:
+                for _ in range(3):
+                    with self.assertRaises(fetch.RateLimited):
+                        fetch.aircraft(TAMPA.box, cache_dir=Path(tmp))
+            get.assert_called_once()
+            old = time.time() - fetch.ADSB_RETRY_S - 1
+            os.utime(Path(tmp) / "adsb.failed", (old, old))
+            with mock.patch("orbital_shadow.fetch.get_json", return_value=AIRCRAFT):
+                self.assertEqual(len(fetch.aircraft(TAMPA.box, cache_dir=Path(tmp))), 1)
+            self.assertFalse((Path(tmp) / "adsb.failed").exists())
+
+    def test_aircraft_request_rounds_the_centre(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("orbital_shadow.fetch.get_json", return_value=AIRCRAFT) as get:
+            fetch.aircraft((27.123, 28.456, -83.321, -82.012), cache_dir=Path(tmp))
+        lat, lon = get.call_args.args[0].split("/point/")[1].split("/")[:2]
+        self.assertEqual((lat, lon), ("27.800", "-82.700"))
 
     def test_aircraft_inside_the_box(self):
         with tempfile.TemporaryDirectory() as tmp, \

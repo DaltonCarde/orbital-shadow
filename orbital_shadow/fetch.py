@@ -33,6 +33,7 @@ PREVIEW_DIR = DATA_DIR / "previews"
 TARGET_DIR = DATA_DIR / "targets"
 STATIONS_MAX_AGE_S = 24 * 3600  # the station list changes a few times a year
 AIRCRAFT_MAX_AGE_S = 300  # adsb.lol has a small daily budget, shared with any other tool on this computer
+ADSB_RETRY_S = 3600  # after a failed adsb.lol request, leave it alone for an hour so retries don't spend the budget
 MAX_RADIUS_NM = 250  # adsb.lol's limit for /v2/point
 CATALOGUE_MAX_AGE_S = 3600  # new pictures appear within hours, so an hour-old answer is fresh enough
 ODATA_PAGE = 1000  # the catalogue's largest page; it refuses to skip past 10 000
@@ -142,7 +143,14 @@ def _get_text(url):
 
 def stations(box, cache_dir=TARGET_DIR):
     """NOAA NDBC stations (buoys, coastal stations, rigs) inside box, from the public list of active stations."""
-    text = _cached(cache_dir / "ndbc_stations.xml", STATIONS_MAX_AGE_S, lambda: _get_text(NDBC_URL))
+    path = cache_dir / "ndbc_stations.xml"
+    try:
+        text = _cached(path, STATIONS_MAX_AGE_S, lambda: _get_text(NDBC_URL))
+    except NETWORK_ERRORS as err:
+        if not path.exists():
+            raise
+        print(f"warning: NOAA's station list not refreshed ({err}); using the saved copy", file=sys.stderr)
+        text = path.read_text(encoding="utf-8")
     try:
         root = ET.fromstring(text)
     except ET.ParseError as err:
@@ -162,12 +170,25 @@ def stations(box, cache_dir=TARGET_DIR):
 def aircraft(box, cache_dir=TARGET_DIR):
     """Live aircraft inside box from adsb.lol (open data, ODbL), asked about a circle around the box's centre."""
     lat0, lat1, lon0, lon1 = box
-    lat, lon = (lat0 + lat1) / 2, (lon0 + lon1) / 2
+    # the centre goes out to adsb.lol: round it to 0.1 degree (about 11 km), so a typed point is never sent exactly
+    lat, lon = round((lat0 + lat1) / 2, 1), round((lon0 + lon1) / 2, 1)
     corner_km = ((lat1 - lat0) / 2 * 111.32) ** 2 + ((lon1 - lon0) / 2 * 111.32 * math.cos(math.radians(lat))) ** 2
-    radius = max(1, min(MAX_RADIUS_NM, math.ceil(corner_km ** 0.5 / 1.852)))
+    radius = max(1, min(MAX_RADIUS_NM, math.ceil(corner_km ** 0.5 / 1.852) + 5))  # +5 nm covers the rounding (up to ~4.3 nm)
     url = ADSB_URL.format(lat=lat, lon=lon, radius=radius)
-    path = cache_dir / f"aircraft_{lat:.3f}_{lon:.3f}_{radius}.json"
-    data = json.loads(_cached(path, AIRCRAFT_MAX_AGE_S, lambda: json.dumps(get_json(url))))
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    for old in cache_dir.glob("aircraft_*.json"):
+        if older_than(old, 24 * 3600):
+            old.unlink()  # one file per area adds up; a day-old answer is never reused
+    path, failed = cache_dir / f"aircraft_{lat:.1f}_{lon:.1f}_{radius}.json", cache_dir / "adsb.failed"
+    if older_than(path, AIRCRAFT_MAX_AGE_S) and not older_than(failed, ADSB_RETRY_S):
+        raise RateLimited(f"adsb.lol failed less than an hour ago ({failed.read_text(encoding='utf-8')}); "
+                          "not asked again yet")
+    try:
+        data = json.loads(_cached(path, AIRCRAFT_MAX_AGE_S, lambda: json.dumps(get_json(url))))
+    except (*NETWORK_ERRORS, ValueError, RateLimited) as err:
+        failed.write_text(str(err), encoding="utf-8")
+        raise
+    failed.unlink(missing_ok=True)
     if not isinstance(data, dict) or not isinstance(data.get("ac"), list):
         raise ValueError("adsb.lol answer has no aircraft list")
     now = data.get("now", time.time() * 1000) / 1000
