@@ -1,0 +1,7 @@
+Coastlines from Natural Earth. Ship positions adapted and simplified from Digitraffic, © Fintraffic, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Contains modified Copernicus Sentinel data (2026). The decorative orbit does not show a measured path.
+
+Digitraffic    https://www.digitraffic.fi/en/
+Natural Earth    https://www.naturalearthdata.com/
+Project and source notices    https://github.com/DaltonCarde/orbital-shadow
+
+The globe shows a selection from the saved Baltic demo, Sentinel-1C on 16 December 2026 at 16:20 UTC. Markers are thinned for legibility. Screenshots come from the same project demo. These assets contain no live feed or ship ID list. Retain the source credits with the project.

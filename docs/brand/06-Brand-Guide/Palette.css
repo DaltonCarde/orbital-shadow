@@ -1,0 +1,18 @@
+:root {
+  --os-ink: #131619;
+  --os-white: #f2f5f6;
+  --os-mint: #74e5c1;
+  --os-deep-teal: #00775e;
+  --os-space: #09141c;
+  --os-sea: #0c1822;
+  --os-land: #253540;
+  --os-radar: #ffa45e;
+  --os-camera: #69baff;
+  --os-pictured: #5de8a4;
+  --os-wide-view: #c0b6ff;
+  --os-commercial: #ff85b5;
+  --os-buoy: #ffe166;
+  --os-aircraft: #c491ff;
+  --os-ais-silence: #ffb84a;
+  --os-font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}

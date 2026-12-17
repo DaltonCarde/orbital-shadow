@@ -1,6 +1,11 @@
-# OrbitalShadow
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/02-README/README-Banner-Dark-1600x400.png">
+  <img src="docs/brand/02-README/README-Banner-Light-1600x400.png" alt="OrbitalShadow" width="100%">
+</picture>
 
-**Which free satellite pictures cover which ships, and when the next one comes.**
+**Find free satellite images of ships and predict the next pass.**
+
+[Open the interactive map](https://daltoncarde.github.io/orbital-shadow/) · [Quick start](#quick-start) · [How it works](#how-it-works)
 
 Europe's Sentinel satellites and NASA/USGS's Landsat take pictures of the Earth that anyone can download for free. OrbitalShadow takes live ship positions in the Baltic Sea, works out the exact strip of ground each satellite sees as it flies over, and tells you which ships fall inside each strip, and when.
 

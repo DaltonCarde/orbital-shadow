@@ -1,0 +1,11 @@
+Description
+Find free satellite images of ships, check which positions fell inside each image, and predict upcoming satellite passes.
+
+Website
+https://daltoncarde.github.io/orbital-shadow/
+
+Suggested topics
+satellite-imagery, earth-observation, ais, maritime, sentinel-1, sentinel-2, landsat, remote-sensing, orbital-mechanics, python, geospatial
+
+Image alt text
+OrbitalShadow's mint orbit symbol beside a globe showing Sentinel-1 coverage over the Baltic Sea.
