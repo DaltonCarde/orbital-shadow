@@ -32,9 +32,10 @@ WORLDVIEW = "https://worldview.earthdata.nasa.gov/?v={lon0:.2f},{lat0:.2f},{lon1
 # Hormuz (2026-12-13), and longer datatakes start earlier still. Half an orbit is the safe limit.
 MATCH_BEFORE = timedelta(minutes=45)
 MATCH = timedelta(minutes=10)
-# How long after a pass its pictures may still be missing. Checked 2026-12-16: Sentinel-1 about 1 h,
-# Sentinel-2 L1C 2-3 h, Landsat Level-2 about 11 days, NOAA-21 VIIRS about 5 h.
-PUBLISH_WAIT = {"SENTINEL-1": timedelta(hours=3), "SENTINEL-2": timedelta(hours=12), "LANDSAT": timedelta(days=14),
+# How long after a pass its pictures may still be missing. Checked 2026-12-16: Sentinel-1 about 1 h in
+# European waters but still missing 3.5 h after a planned take off Florida (ESA promises 24 h outside its
+# fast-delivery areas), Sentinel-2 L1C 2-3 h, Landsat Level-2 about 11 days, NOAA-21 VIIRS about 5 h.
+PUBLISH_WAIT = {"SENTINEL-1": timedelta(hours=24), "SENTINEL-2": timedelta(hours=12), "LANDSAT": timedelta(days=14),
                 "MODIS": timedelta(hours=8), "VIIRS": timedelta(hours=8)}
 BROWSER = "https://browser.dataspace.copernicus.eu/?zoom=8&lat={lat:.3f}&lng={lon:.3f}&datasetId={dataset}" \
           "&fromTime={start:%Y-%m-%dT%H:%M:%S}.000Z&toTime={end:%Y-%m-%dT%H:%M:%S}.000Z"

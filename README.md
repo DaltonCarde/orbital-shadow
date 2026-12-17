@@ -113,7 +113,7 @@ SENTINEL-1D      2026-12-16 15:32  -          269          -  not in the catalog
 
 - **In strip:** ships the prediction put inside the picture strip.
 - **In picture:** ships that really sit inside the picture's outline (its `GeoFootprint`). The real picture is often shorter or narrower than the whole strip.
-- **Result:** `imaged`; `picture taken, ships outside it`; `no picture taken` (ESA left the sensor off); or `not in the catalogue yet` (Sentinel-1 shows up about 1 hour after the pass, Sentinel-2 about 2-3 hours, Landsat Level-2 about 11 days).
+- **Result:** `imaged`; `picture taken, ships outside it`; `no picture taken` (ESA left the sensor off); or `not in the catalogue yet` (Sentinel-1 shows up about 1 hour after the pass in European waters but can take up to 24 hours elsewhere, Sentinel-2 about 2-3 hours, Landsat Level-2 about 11 days).
 - **Mode:** the radar mode, IW (250 km wide, 10 m pixels) or EW (400 km wide, used near sea ice, 40 m pixels).
 - **quicklook:** a small preview picture that opens without any account. `--save-previews` saves them in `data/previews/` (radar ones are PNG, camera ones JPEG).
 - **browser:** opens the full picture in [Copernicus Browser](https://browser.dataspace.copernicus.eu/). It first asks you to log in or click "use anonymously" (which means accepting its cookie terms). Downloading full products needs a free Copernicus account.

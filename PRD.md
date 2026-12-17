@@ -39,7 +39,7 @@ A local-first, open-source tool that:
 - **Picture:** all catalogue files from one acquisition. Sentinel-1: one datatake (the 6-character ID in the name), covering its RAW, SLC, GRD and OCN files. GRD is the ready-to-view picture, so its quicklook is shown. `_COG` files are format copies and are skipped. Sentinel-2: one datatake's 100 km tiles (L1C and L2A).
 - **Match:** a picture belongs to a pass if it's from the same satellite and its time is within 10 minutes of the pass (a Sentinel-2 file carries its datatake's start time, minutes before it reaches the Baltic; passes of one satellite are 100 minutes apart). Validation keeps the strict 3-minute rule.
 - **Imaged:** the ship lies inside a picture's real outline (point-in-polygon on `GeoFootprint`), not just inside the predicted strip.
-- **Not in the catalogue yet:** no picture, and the pass was less than 3 h ago (Sentinel-1), 12 h (Sentinel-2) or 14 days (Landsat).
+- **Not in the catalogue yet:** no picture, and the pass was less than 24 h ago (Sentinel-1: about 1 h in European waters, up to 24 h elsewhere), 12 h (Sentinel-2) or 14 days (Landsat).
 - **Satellites watched:** Sentinel-1C/1D, Sentinel-2A/2B/2C, Landsat 8/9. Left out: Sentinel-1B (failed 2021), Landsat 7 (retired), Sentinel-1A (no Baltic images in the 30 days to 2026-12-16).
 
 ## Validation (Phase 1)

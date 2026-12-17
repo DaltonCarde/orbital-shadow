@@ -120,7 +120,8 @@ class Matching(unittest.TestCase):
     def test_recent_pass_is_not_published_yet(self):
         p = radar_pass(ship(1, 58.0, 18.2))
         self.assertEqual(catalogue.check(p, [], S1_TIME + timedelta(hours=1)).status, "pending")
-        self.assertEqual(catalogue.check(p, [], S1_TIME + timedelta(hours=4)).status, "none")
+        self.assertEqual(catalogue.check(p, [], S1_TIME + timedelta(hours=4)).status, "pending")  # ESA: within 24 h
+        self.assertEqual(catalogue.check(p, [], S1_TIME + timedelta(hours=25)).status, "none")
         landsat = radar_pass(ship(1, 58.0, 18.2), satellite="LANDSAT 9")
         self.assertEqual(catalogue.check(landsat, [], S1_TIME + timedelta(days=3)).status, "pending")
 

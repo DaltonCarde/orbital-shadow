@@ -35,10 +35,10 @@ function when(t) {
   const d = new Date(t);
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
 }
-function ago(iso) {
-  const min = Math.round((new Date(iso) - new Date(DATA.now)) / 60000);
+function ago(iso) {  // from the page's clock (main.js), like the countdown, so an open page doesn't go stale
+  const min = Math.round((new Date(iso) - clock()) / 60000);
   const abs = Math.abs(min), text = abs < 90 ? `${abs} min` : `${Math.round(abs / 60)} h`;
-  return min < 0 ? `${text} before build` : `in ${text}`;
+  return min < 0 ? `${text} ago` : `in ${text}`;
 }
 function duration(ms) {
   const min = Math.round(ms / 60000);
