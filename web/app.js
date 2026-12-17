@@ -49,8 +49,9 @@ function countdown(ms) {
   return `${pad2(Math.floor(s / 3600))}:${pad2(Math.floor(s / 60) % 60)}:${pad2(s % 60)}`;
 }
 function clearMap() {
-  for (const id of ["g-land", "g-grid", "g-strips", "g-pics", "g-trail", "g-ships"]) $(id).replaceChildren();
+  for (const id of ["g-labels", "g-land", "g-grid", "g-strips", "g-pics", "g-trail", "g-ships"]) $(id).replaceChildren();
   dots = [];
+  $("position").textContent = "";
 }
 function drawLand(rings) { el("path", { d: rings.map((r) => ringPath(r, false)).join(""), class: "land" }, $("g-land")); }
 function drawGrid(lat0, lat1, lon0, lon1, step) {
@@ -79,6 +80,7 @@ function applyView() {
   svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
   const px = Math.max(vb.w / svg.clientWidth, vb.h / svg.clientHeight) || 1;  // map units per screen pixel
   for (const [node, radius] of dots) node.setAttribute("r", (radius * px).toFixed(2));
+  positionLabels(px);
   const kmPerPx = px / S * 111.32;  // one map unit up or down is 1/S degree of latitude
   const nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find((d) => d / kmPerPx >= 70) || 5000;
   $("scale").replaceChildren(document.createTextNode(`${nice} km`), h("i"));
@@ -90,7 +92,8 @@ function zoomTo(points, pad = 0.15, min = 60) {
   const xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const w = Math.max(x1 - x0, min), hh = Math.max(y1 - y0, min);
-  vb = { x: x0 - w * pad, y: y0 - hh * pad, w: w * (1 + 2 * pad), h: hh * (1 + 2 * pad) };
+  // Centre even a single target inside the minimum extent.
+  vb = { x: (x0+x1)/2 - w*(0.5+pad), y: (y0+y1)/2 - hh*(0.5+pad), w: w * (1 + 2 * pad), h: hh * (1 + 2 * pad) };
   applyView();
 }
 function zoom(factor, cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2) {
@@ -148,7 +151,14 @@ function showRegion(key) {
   showWide = !passes.some(sharp); showReach = false;
   clearMap();
   const [lat0, lat1, lon0, lon1] = R.area || R.box;
-  drawLand(key === "baltic" && LAND.baltic ? LAND.baltic : LAND.world);
+  drawLand(LAND.world);
+  if (key === "baltic" && LAND.baltic) {
+    // Mask the coarse coastline only within the bounds of the detailed Baltic inset.
+    const [x, y] = proj(68.5, 6);
+    el("rect", { x, y, width: 31 * K * S, height: 16.5 * S, fill: "var(--sea)" }, $("g-land"));
+    drawLand(LAND.baltic);
+  }
+  mapLabels(key);
   drawGrid(lat0 - 20, lat1 + 20, lon0 - 30, lon1 + 30, lat1 - lat0 > 8 ? 5 : 2);
   stripNodes = passes.map((p) => el("path", { d: ringPath(p.strip, true), class: `strip ${p.kind} ${p.when}` }, $("g-strips")));
   picNodes = passes.map((p) => (p.pictures || []).map((pic) => el("path", {
@@ -156,6 +166,7 @@ function showRegion(key) {
   }, $("g-pics"))));
   shipNodes = R.ships.map((s, i) => dot(s[1], s[2], 3, { class: "ship", "data-i": i }, $("g-ships")));
   for (const b of document.querySelectorAll(".tab")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
+  $("list").scrollTop = 0;
   $("tabs").hidden = false;
   $("wide").hidden = !passes.some((p) => p.kind === "wide");
   $("wide").setAttribute("aria-pressed", String(showWide));
@@ -164,7 +175,9 @@ function showRegion(key) {
   $("planes").hidden = !R.ships.some((s) => s[6] === "plane");
   regionText();
   fitRegion();
-  pickPass(null);
+  const recent = passes.slice().reverse().find(p => p.when === "past" && listed(p) && p.status === "imaged");
+  pickPass(recent?.i ?? null);
+  showInList();
 }
 
 function fitRegion() {
@@ -218,33 +231,108 @@ function drawRegion() {
   }
   renderList();
   renderLegend();
-  $("clear").hidden = picked === null && pickedShip === null;
-}
-
-function renderList() {
-  const list = $("list");
-  list.replaceChildren();
-  shownList = passes.filter((p) => p.when === view && listed(p));
-  if (view === "past") shownList.reverse();  // newest first
-  $("list-count").textContent = `${shownList.length} passes`;
-  if (!shownList.length) h("li", {}, list).appendChild(h("p", { class: "empty-list" }, null, `No passes cover these ${NOUN}s in this window.`));
-  const STATUS = statusText();
-  for (const p of shownList) {
-    const li = h("li", {}, list);
-    const b = h("button", { type: "button", class: "pass", "aria-pressed": String(p.i === picked) }, li);
-    h("span", { class: "kind", "aria-hidden": "true", style: `background:var(--${p.kind})` }, b);
-    h("span", { class: "sat-name" }, b, p.sat);
-    h("span", { class: `badge ${p.status}` }, b, STATUS[p.status]);
-    const counts = p.when === "past" && (p.status === "imaged" || p.status === "missed")
-      ? `${p.in_picture} of ${ships(p.in_strip)} in picture` : `${ships(p.in_strip)} in strip`;
-    h("span", { class: "meta num" }, b, `${when(p.t)} UTC · ${p.mode && p.mode !== "-" ? p.mode + " · " : ""}${counts}`);
-    b.addEventListener("click", () => { pickPass(p.i === picked ? null : p.i); revealMap(); });
+  const ship = pickedShip === null ? null : R.ships[pickedShip];
+  let result = "";
+  if (ship) {
+    const next = ship[5].map(n => passes[n]).find(p => p.when === "next" && listed(p));
+    result = ship[6] === "plane" ? "Aircraft shown for context only" :
+      `${ship[4].length} picture${ship[4].length === 1 ? "" : "s"} in ${R.past_hours} h` +
+      (next ? ` · Next pass ${when(next.t)} UTC` : "");
+  } else if (sel) {
+    result = sel.status === "imaged" ? ships(sel.in_picture) + " in pictures" : passResult(sel);
   }
+  selection(sel, ship ? label(ship) : "", result, sel?.pictures?.length ? "Picture details" : "View details");
 }
 
-function revealMap() {  // one column (phones, small windows): the map sits above the list, so bring it into view
-  if (!matchMedia("(max-width: 1100px)").matches) return;
-  wrap.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+// All views use the same selectable rows and summary panel.
+function icon(parent, name) {
+  const node = el("svg", {class: "icon " + name, "aria-hidden": "true"}, parent);
+  el("use", {href: "#i-" + name}, node);
+}
+function prettyName(name) {
+  // the catalogues write names in capitals; show them the way the missions do (ICEYE and NOAA stay capitals)
+  return name.replace(/^SENTINEL-/, "Sentinel-").replace(/^LANDSAT /, "Landsat ").replace(/^AQUA$/, "Aqua")
+    .replace(/^CAPELLA-/, "Capella-").replace(/^UMBRA-/, "Umbra-");
+}
+function passResult(p) {
+  if (p.status === "imaged" || p.status === "missed")
+    return `${p.in_picture} of ${ships(p.in_strip)} in pictures`;
+  return `${ships(p.in_strip)} in strip · ${statusText()[p.status]}`;
+}
+function selection(p, name, message, action) {
+  $("selection").hidden = $("clear").hidden = !p && !name;
+  const title = $("selection-title");
+  title.replaceChildren();
+  if (p?.kind) icon(title, p.kind);
+  h("strong", {}, title, p ? prettyName(p.sat) : name);
+  if (p?.t) h("span", {}, title, when(p.t) + " UTC");
+  $("result").textContent = message;
+  $("sensor").textContent = p?.status === "imaged" ?
+    [KIND_NAME[p.kind], p.mode && p.mode !== "-" ? p.mode + " mode" : "", p.pictures.length + (p.pictures.length === 1 ? " image" : " images")].filter(Boolean).join(" · ") : "";
+  $("result").classList.toggle("confirmed", p?.status === "imaged");
+  const button = $("inspect");
+  button.replaceChildren();
+  if (p?.pictures?.length) icon(button, "image");
+  h("span", {}, button, action);
+  icon(button, "right");
+  $("details-h").textContent = p?.t ? "Pass details" : "Map details";
+}
+function startList(items, noun, empty) {
+  const list = $("list");
+  const focused = list.contains(document.activeElement);
+  if (focused) {
+    const oldIndex = document.activeElement.dataset.index;
+    queueMicrotask(() => {
+      const buttons = Array.from(list.querySelectorAll("button"));
+      const target = buttons.find(b => b.getAttribute("aria-pressed") === "true") ||
+        buttons.find(b => b.dataset.index === oldIndex) || buttons[0];
+      if (target) target.focus({preventScroll:true});
+    });
+  }
+  list.replaceChildren();
+  shownList = items;
+  $("list-count").textContent = items.length;
+  $("list-count").setAttribute("aria-label", items.length + " " + noun);
+  if (!items.length) h("li", {class: "empty-list"}, list, empty);
+}
+function listRow(p, active, summary, choose, confirmed = false) {
+  const list = $("list");
+  if (p.t) {
+    const date = when(p.t).slice(0, -6);
+    if (list.lastElementChild?.dataset.date !== date) {
+      const day = h("li", {class: "day"}, list, date);
+      h("span", {}, day, "UTC");
+    }
+  }
+  const li = h("li", {"data-date": p.t ? when(p.t).slice(0, -6) : ""}, list);
+  const b = h("button", {type: "button", class: "pass", "aria-pressed": String(!!active)}, li);
+  b.dataset.index = p.i;
+  icon(b, p.kind);
+  const name = h("span", {class: "sat-name"}, b, prettyName(p.sat));
+  h("span", {class: "sr"}, name, " · " + KIND_NAME[p.kind] + (p.mode && p.mode !== "-" ? " " + p.mode : ""));
+  if (p.t) {
+    h("span", {class: "sr"}, b, when(p.t).slice(0, -6) + " UTC");
+    h("span", {class: "time"}, b, when(p.t).slice(-5));
+  }
+  const meta = h("span", {class: "meta" + (confirmed ? " confirmed" : "")}, b, summary);
+  b.title = KIND_NAME[p.kind] + (p.mode && p.mode !== "-" ? " · " + p.mode : "");
+  icon(b, "right");
+  b.addEventListener("click", () => { choose(); revealMap(); });
+  return meta;
+}
+function renderList() {
+  const items = passes.filter(p => p.when === view && listed(p));
+  if (view === "past") items.reverse();
+  startList(items, "passes", `No passes cover these ${NOUN}s in this window.`);
+  $("hint").textContent = view === "past"
+    ? `Choose a pass to see which ${NOUN}s were in a free satellite picture, or select a dot on the map.`
+    : `Choose a pass to see where the satellite could take a picture. Plans can change.`;
+  for (const p of items) listRow(p, p.i === picked, passResult(p), () => {
+    if (p.i === picked) $("inspect").click(); else pickPass(p.i);
+  }, p.status === "imaged");
+}
+function revealMap() {
+  if (matchMedia("(max-width: 760px)").matches) window.scrollTo(0, 0);
 }
 function showInList() {  // keep the picked pass visible by scrolling the list only, never the page
   const btn = $("list").querySelector('[aria-pressed="true"]');
@@ -257,23 +345,26 @@ function legendItems(items) {
   legend.replaceChildren();
   for (const [shape, colour, text] of items) {
     const li = h("li", {}, legend);
-    const sw = h("span", { class: `sw${shape === "box" ? "" : " dot"}${shape === "ring" ? " ring" : ""}`, "aria-hidden": "true" }, li);
-    if (shape === "ring") sw.style.borderColor = colour; else sw.style.background = colour;
+    const sw = h("span", { class: "sw " + shape, "aria-hidden": "true" }, li);
+    sw.style.color = colour;
     h("span", {}, li, text);
   }
 }
 function renderLegend() {
-  const items = view === "past"
-    ? [["dot", "var(--imaged)", `${NOUN_CAP} inside a real picture`], ["dot", "#cfd2d8", `${NOUN_CAP} in a strip, not in a picture`],
-       ["dot", "var(--muted)", `${NOUN_CAP} not covered`], ["box", "var(--imaged)", "Real picture outline"],
-       ["box", "var(--radar)", "Radar strip (dashed: past)"], ["box", "var(--optical)", "Camera strip"]]
-    : [["dot", "#cfd2d8", `${NOUN_CAP} in an upcoming strip`], ["dot", "var(--muted)", `${NOUN_CAP} not covered`],
-       ["box", "var(--radar)", "Radar strip (Sentinel-1)"], ["box", "var(--optical)", "Camera strip (Sentinel-2, Landsat)"]];
-  if (passes.some((p) => p.kind === "wide" && p.when === view)) items.push(["box", "var(--wide)", "Wide-view strip (MODIS, VIIRS)"]);
-  if (showReach && view === "next") items.push(["box", "var(--reach)", "Commercial radar reach (potential, not a picture)"]);
-  if (view === "past" && R.ships.some(isSilent)) items.push(["ring", "var(--warning)", "AIS silence 2 h+ under a Sentinel-1 picture"]);
-  if (R.ships.some((s) => s[6] === "buoy")) items.push(["ring", "var(--buoy)", "NOAA buoy or station (NDBC)"]);
-  if (showPlanes && R.ships.some((s) => s[6] === "plane")) items.push(["ring", "var(--plane)", "Aircraft now (adsb.lol), not counted"]);
+  const past = view === "past", sel = passes[picked];
+  const items = [];
+  if (past) items.push(["dot", "var(--imaged)", "In picture"]);
+  items.push(["dot", "var(--in-strip)", past ? "Strip only" : "In strip"],
+             ["dot", "var(--outside)", "Outside"]);
+  if (past && (!sel || sel.pictures?.length)) items.push(["box", "var(--imaged)", "Picture outline"]);
+  for (const kind of Object.keys(KIND_NAME)) {
+    if (sel ? sel.kind !== kind : past || !passes.some(p => p.when === view && listed(p) && p.kind === kind)) continue;
+    items.push([kind === "reach" ? "dotted" : past ? "dashed" : "line-key", "var(--" + kind + ")",
+                kind === "reach" ? "Commercial reach" : KIND_NAME[kind] + " strip"]);
+  }
+  if (past && R.ships.some(s => sel ? silentFor(s, picked) : isSilent(s))) items.push(["ring", "var(--warning)", "AIS silence 2 h+"]);
+  if (R.ships.some(s => s[6] === "buoy")) items.push(["ring", "var(--buoy)", "NOAA station"]);
+  if (showPlanes && R.ships.some(s => s[6] === "plane")) items.push(["ring", "var(--plane)", "Aircraft"]);
   legendItems(items);
 }
 
@@ -292,7 +383,7 @@ function quicklook(box, p, pics) {
   const img = h("img", { src: best.quicklook, alt: `Quicklook of ${best.name}`, loading: "lazy", width: "343", height: "343" }, b);
   const cap = h("span", {}, b, `${best.name.replace(/\.SAFE$/, "")}: ${ships(best.ships)} inside. Rough preview, not map-aligned`
     + (shots.length > 1 ? `; click to step through all ${shots.length}.` : "; click to enlarge."));
-  img.addEventListener("error", () => { img.remove(); cap.textContent = "Quicklook needs an internet connection: use the link below."; });
+  img.addEventListener("error", () => { img.remove(); cap.textContent = "Preview unavailable offline. Connect to the internet to view the original image."; });
   b.addEventListener("click", () => openViewer(p, shots, 0));
 }
 
@@ -306,7 +397,7 @@ function pickPass(i) {
     return;
   }
   const p = passes[i];
-  h("h3", {}, box, `${p.sat} · ${when(p.t)} UTC`);
+  h("h3", {}, box, `${prettyName(p.sat)} · ${when(p.t)} UTC`);
   h("p", { class: "muted" }, box, `${KIND_NAME[p.kind]} pass, ${ago(p.t)}.`);
   if (p.kind === "wide") h("p", { class: "muted" }, box, "MODIS and VIIRS pixels are 375 m to 1 km wide, so they show clouds, "
     + "ice, smoke and big slicks rather than single ships. They see heat at night too.");
@@ -333,8 +424,12 @@ function pickPass(i) {
     linkRow(box, pics[0]);
     if (pics.length > 1) h("p", { class: "muted" }, box, `${pics.length} picture pieces on this pass (outlined on the map).`);
   }
-  zoomTo(p.when === "past" && pics.length && p.kind !== "wide" ? pics.flatMap((x) => x.outline)
-    : R.ships.filter((s) => s[5].includes(i)).map(shipPos));
+  if (p.when === "past" && pics.length && p.kind !== "wide") {
+    zoomTo(pics.flatMap(x => x.outline));
+  } else {
+    // Allow space for the legend and enough coast to recognise the pass.
+    zoomTo(R.ships.filter(s => s[5].includes(i)).map(shipPos), 0.32, 250);
+  }
   drawRegion();
 }
 
@@ -357,7 +452,7 @@ function pickShip(i) {
   for (const [t0, t1, covered] of x.gaps || []) {
     const end = t1 ? `${when(t1)} UTC (${duration(new Date(t1) - new Date(t0))})` : "still silent at the last check";
     h("p", { class: "warn num" }, box, `AIS silence: no position from ${when(t0)} UTC to ${end}, while ${covered.map((n) =>
-      `${passes[n].sat} took a radar picture at ${when(passes[n].t)}`).join(" and ")}.`);
+      `${prettyName(passes[n].sat)} took a radar picture at ${when(passes[n].t)}`).join(" and ")}.`);
   }
   if (x.gaps && x.gaps.length) h("p", { class: "muted" }, box, "Possible reasons: out of receiver range, a broken or "
     + "switched-off transmitter. Open the radar picture and look near its last known spot.");
@@ -366,12 +461,12 @@ function pickShip(i) {
     : `Not inside any real picture in the last ${R.past_hours} h.`);
   for (const p of pics) {
     const used = x.at && x.at[p.i] ? "interpolated track" : "latest position";
-    h("p", { class: "num" }, box, `${p.sat} · ${when(p.t)} UTC${p.mode && p.mode !== "-" ? " · " + p.mode : ""} · ${used}`);
+    h("p", { class: "num" }, box, `${prettyName(p.sat)} · ${when(p.t)} UTC${p.mode && p.mode !== "-" ? " · " + p.mode : ""} · ${used}`);
     const holder = (p.pictures || []).filter((y) => y.ships).sort((a, b) => b.ships - a.ships)[0];
     if (holder) linkRow(box, holder);
   }
   const next = s[5].map((n) => passes[n]).filter((p) => p.when === "next" && listed(p));
-  if (next.length) h("p", { class: "muted num" }, box, `Next strip over it: ${next[0].sat}, ${when(next[0].t)} UTC.`);
+  if (next.length) h("p", { class: "muted num" }, box, `Next strip over it: ${prettyName(next[0].sat)}, ${when(next[0].t)} UTC.`);
   drawRegion();
 }
 
@@ -386,21 +481,23 @@ function regionText() {
   const next = nextAll.filter(sharp).length ? nextAll.filter(sharp) : nextAll.filter((p) => p.kind === "wide");
   $("scope").textContent = R.region;
   document.title = `OrbitalShadow: ${R.region}`;
-  $("title").textContent = `Which free satellite pictures caught which ${NOUN}s`;
+  $("title").textContent = "Satellite passes";
   $("map-label").textContent = `Map of ${R.region} with ${NOUN}s, satellite picture strips and real picture outlines`;
   $("past-h").textContent = R.past_hours; $("next-h").textContent = R.next_hours;
-  $("zfit").textContent = `Fit ${NOUN}s`;
+  fitLabel(`Fit ${NOUN}s`);
   const planes = R.ships.length - counted.length;
-  $("stamp").textContent = `Built ${R.built} · ${ships(counted.length)}${planes ? ` · ${planes} aircraft` : ""}`;
+  $("overview-label").textContent = "Region summary";
+  $("overview-result").textContent = `${inPic} of ${ships(counted.length)} in pictures · ${R.past_hours} h`;
+  $("built").textContent = `Built ${R.built} · ${ships(counted.length)}${planes ? ` · ${planes} aircraft` : ""}`;
   kpi(1, `${NOUN_CAP}s on the map`, String(counted.length), replayed ? `${replayed} with a logged track` : "");
   kpi(2, "Inside a real picture", String(inPic), `in the last ${R.past_hours} h`);
   kpi(3, "Passes with a picture", `${imaged} of ${past.length}`, `${past.filter((p) => p.status === "pending").length} not published yet`);
-  kpi(4, "Next pass", next.length ? `${when(next[0].t)} UTC` : "none in window", next.length ? `${next[0].sat}, ${ships(next[0].in_strip)}` : "");
+  kpi(4, "Next pass", next.length ? `${when(next[0].t)} UTC` : "none in window", next.length ? `${prettyName(next[0].sat)}, ${ships(next[0].in_strip)}` : "");
   $("finding").textContent = `In the last ${R.past_hours} h, ${inPic} of ${ships(counted.length)} sat inside a real `
     + `satellite picture, on ${imaged} of ${past.length} passes. `
     + (wideImaged ? `NASA's wide-view satellites (MODIS, VIIRS) covered the area on ${wideImaged} more. ` : "")
     + (silent ? `${ships(silent)} went quiet (no AIS) for 2 h or more while a Sentinel-1 radar picture covered them. ` : "")
-    + (next.length ? `Next: ${next[0].sat} at ${when(next[0].t)} UTC over ${ships(next[0].in_strip)}.` : "");
+    + (next.length ? `Next: ${prettyName(next[0].sat)} at ${when(next[0].t)} UTC over ${ships(next[0].in_strip)}.` : "");
   $("foot-how").textContent = "Strips are where each satellite can look; green outlines are pictures really taken (from the "
     + `ESA, USGS and NASA catalogues), and a ${NOUN} counts only if it sits inside one. `
     + (R.ships.some((s) => extras(s).at) ? "Ships with a logged track (data/ships.jsonl) are checked where they were "
@@ -424,6 +521,35 @@ function regionTick(now) {
   passes.forEach((p, i) => stripNodes[i].classList.toggle("overhead", p.when === "next" && live(p)));
   const coming = passes.filter((p) => p.when === "next" && sharp(p) && new Date(p.t) > now - 300000);
   const p = coming[0];
-  return p ? [live(p) ? `${p.sat} overhead now` : `Next pass: ${p.sat} in ${countdown(new Date(p.t) - now)}`, live(p)]
+  return p ? [live(p) ? `${prettyName(p.sat)} overhead now` : `Next pass: ${prettyName(p.sat)} in ${countdown(new Date(p.t) - now)}`, live(p)]
     : ["No more passes in this window", false];
+}
+
+function fitLabel(text) {
+  $("zfit").title = text;
+  $("zfit").setAttribute("aria-label", text);
+}
+
+// Quiet geographic context for the regional charts. Labels are presentation only.
+// They use the same projection as the coastline, with type held at screen size.
+const chartLabels = {
+  baltic: [["Sweden",62.5,15.5],["Finland",63.5,26.4],["Estonia",58.65,25.7],["Latvia",56.85,26],
+    ["Lithuania",55.35,23.7],["Norway",61.9,9.5],["Baltic Sea",56.75,19.3,true]],
+  "tampa-gulf": [["Florida",28.95,-81.6],["Gulf of Mexico",26.3,-85.8,true]],
+  "english-channel": [["England",51.4,-2],["France",48.7,1.5],["English Channel",50,-2.8,true]],
+  "strait-of-hormuz": [["Iran",27.9,56.7],["Oman",24,56.6],["Gulf of Oman",24.8,59,true]],
+  panama: [["Panama",8.55,-80.6],["Caribbean Sea",10.3,-79.4,true],["Gulf of Panama",7.9,-79.1,true]],
+  "south-china-sea": [["Vietnam",14.7,108],["South China Sea",13,114,true]]
+};
+function mapLabels(key) {
+  for (const [name, lat, lon, water] of chartLabels[key] || []) {
+    const [x,y] = proj(lat,lon);
+    el("text", {x,y,class:water ? "water-name" : "land-name"}, $("g-labels"), water ? name : name.toUpperCase());
+  }
+}
+function positionLabels(px) {
+  const labels = $("g-labels");
+  const width = Math.min(1, svg.clientWidth / 600);
+  labels.setAttribute("font-size", px * Math.max(10, width * 13));
+  labels.style.display = px > 4 || px < 0.25 ? "none" : "";
 }

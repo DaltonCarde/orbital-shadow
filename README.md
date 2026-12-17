@@ -10,7 +10,7 @@ That answers questions people tracking ships ask every day: *"Is there a free ra
 
 > Status: v0.2.0 (Phase 5). Pass prediction, a check of every past pass against the real catalogues, ship tracks replayed at picture time, and an offline map with a live World view. See [PRD.md](PRD.md).
 
-![OrbitalShadow map: Baltic ships in green inside the outlines of the real satellite pictures from the last 48 hours, with the region switcher, a live countdown to the next pass and the list of passes](docs/demo.jpg)
+![OrbitalShadow map: the list of satellite passes on the left, and on the right the Baltic Sea with a Sentinel-1C radar strip, the outlines of its real pictures and the 343 ships inside them in green](docs/demo.jpg)
 
 *The demo map (`python -m orbital_shadow.webmap --demo`). The faint outlines are pictures ESA really took over the Baltic in the 48 hours before 16 Dec 18:33 UTC; every ship sat inside at least one. The top bar switches to the World view or to Tampa, and counts down to the next pass. Pick a pass to see how a strip and its real pictures differ: Sentinel-1D's strip covered 268 ships, but its real picture held only 41.*
 
@@ -91,7 +91,7 @@ Outside the Baltic, the map also draws live aircraft from adsb.lol (purple rings
 
 NASA's Aqua (MODIS) and NOAA-20 and NOAA-21 (VIIRS) see a strip 2300-3000 km wide, so each covers any spot on Earth about twice a day. They are checked against [NASA CMR](https://cmr.earthdata.nasa.gov/search/), NASA's free, keyless catalogue, and each real picture gets a link to [NASA Worldview](https://worldview.earthdata.nasa.gov/), which opens the true-colour view of that moment with no login.
 
-Their pixels are 375 m (VIIRS) to 1 km (MODIS) wide, so most ships are smaller than one pixel. They show clouds, sea ice, smoke and big slicks, which tells you whether a sharp Sentinel or Landsat picture had a chance. So the map's headline counts only the sharp pictures, and its "Wide view" button adds the MODIS/VIIRS passes to the list. Their heat bands work at night, so night passes count too (a night true-colour view in Worldview is dark).
+Their pixels are 375 m (VIIRS) to 1 km (MODIS) wide, so most ships are smaller than one pixel. They show clouds, sea ice, smoke and big slicks, which tells you whether a sharp Sentinel or Landsat picture had a chance. So the map's headline counts only the sharp pictures, and its "Wide view" switch (in Tools) adds the MODIS/VIIRS passes to the list. Their heat bands work at night, so night passes count too (a night true-colour view in Worldview is dark).
 
 Left out: Terra (MODIS) and Suomi NPP (VIIRS). NASA's catalogue had no pictures from either over Tampa in the 36 hours to 2026-12-16 12:00 UTC.
 
@@ -138,16 +138,16 @@ Checking every 20 minutes or less matters: a longer gap is our hole, not the shi
 `python -m orbital_shadow.webmap` writes `data/map.html`. Double-click to open it in any browser. It's one self-contained file: no server, no map tiles, no outside scripts. Only the quicklook pictures and the "Open in Copernicus Browser", USGS and NASA Worldview links use the internet, and only when you open them.
 
 - **Region switcher:** World, the bundled regions (real pictures), and the other presets, which show passes **predicted** over their centre (not checked against the catalogues; the page tells you the command that checks them). Type any `lat, lon` to get the same for that point.
-- **World view:** every free satellite's ground track and the strip it can see right now, moved by your clock (glowing = can take a picture, dashed = a camera over the night side). The tracks are worked out when the map is built and last 24 hours.
-- **Status line:** a live countdown to the next pass. The demo replays from the moment it was saved ("replaying saved time").
-- **Last 48 h tab:** green outlines are pictures ESA really took. Ships inside one are green; light gray ships were in a strip but not in a picture. Pick a pass from the list to see its strip, its outlines, the quicklook and the links.
+- **World view:** every free satellite's ground track and the strip it can see right now, moved by your clock (solid = can take a picture, dashed = a camera over the night side). The tracks are worked out when the map is built and last 24 hours.
+- **Start here:** the map opens on the latest pass that has real pictures. The **?** button opens a short guide. The status line at the top counts down to the next pass; the demo replays from the moment it was saved ("Demo replay"). Click it for the summary and data sources.
+- **Last 48 h tab:** green outlines are pictures ESA really took. Ships inside one are green; light gray ships were in a strip but not in a picture. Pick a pass from the list to see its strip and outlines; pick it again (or **Picture details**) for the quicklook and the links. The × or Esc goes back to the full map.
 - **Next 24 h tab:** where each satellite can look next (orange = radar, blue = camera, lilac = wide view, pink dotted = commercial radar reach with `--commercial`). For Sentinel-1, ESA publishes its plan: a radar pass says **ESA plans a picture** (and over how many ships) or **not in ESA's plan**. Other satellites have no public plan, so theirs just say *upcoming*. Moving ships are counted where their course and speed take them (for up to 3 hours, then held there), though their dots stay where they are now. A pass overhead right now pulses (not if your system asks for reduced motion).
 - **Click a ship** to list every real picture it was in (and which position was used), its logged track as a dashed line, any AIS silence (amber ring), and its next strip.
 - **Quicklooks:** click one to open a large viewer; Previous/Next (or Left/Right) step through every picture piece of that pass.
-- **Export PNG** saves the map as a picture; **Copy summary** copies the headline sentence.
-- **Keys:** on the map, the arrow keys move and + and - zoom; elsewhere, Left and Right step through the passes; Esc clears the selection and resets the zoom. The page fits phone screens too: a tap near a ship picks the closest one, and picking a pass scrolls the map into view.
+- **Tools menu:** **Wide view**, **Aircraft** and **Commercial radar** layers, **Export PNG** (saves the map as a picture) and **Copy summary** (copies the headline sentence).
+- **Keys:** on the map, the arrow keys move and + and - zoom; elsewhere, Left and Right step through the passes; Esc clears the selection and resets the zoom. The page fits phone screens too: the map and the picked result sit above the pass list, and a tap near a ship picks the closest one.
 - **Links:** the address keeps what you're looking at (`map.html#tampa-gulf`, `map.html#27.6,-82.8`), so a reload or a shared link opens the same view.
-- **Aircraft:** the Aircraft button hides or shows them where there are many (Tampa has about 300).
+- **Aircraft:** the Aircraft switch in Tools hides or shows them where there are many (Tampa has about 300).
 - **Old data warning:** if the map was built more than 2 hours ago, an amber line says so.
 - **Demo:** `--demo` builds `data/demo_map.html` from `web/demo_snapshot.json`: a saved snapshot from 2026-12-16 with the Baltic (real ship positions and their logged tracks, ship numbers replaced by 1, 2, 3...) and Tampa (NOAA stations and adsb.lol aircraft, numbered A1, A2...), real orbits and real ESA, USGS and NASA pictures. GitHub Actions publishes it to Pages on every push (`.github/workflows/pages.yml`). `--snapshot` refreshes the snapshot from live data.
 

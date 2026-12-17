@@ -9,38 +9,119 @@
 </style>
 </head>
 <body>
+
+<svg width="0" height="0" class="symbols" aria-hidden="true"><defs>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 1v6m0 10v6M1 12h6m10 0h6m-11 0h.01"/></symbol>
+  <symbol id="i-tools" viewBox="0 0 24 24"><path d="M3 7h8m5 0h5M3 17h3m5 0h10M16 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM11 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM9 9a3 3 0 1 1 5 2.2c-1.5 1.2-2 1.2-2 2.8m0 3h.01"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></symbol>
+  <symbol id="i-time" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 6v6l4 2"/></symbol>
+  <symbol id="i-stats" viewBox="0 0 24 24"><path d="M4 20V10m7 10V4m7 16v-7"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5Zm0 4 10 5 10-5M2 16l10 5 10-5"/></symbol>
+  <symbol id="i-radar" viewBox="0 0 24 24"><path d="M19.1 4.9A10 10 0 1 0 22 12M16.2 7.8A6 6 0 1 0 18 12M12 12l8-8M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></symbol>
+  <symbol id="i-optical" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM14 8l-3.5-5.8M21.2 8H10m0 0L6 15m2-3 5.7 9.7M3 16h11l4-7m-2 3-2-4"/></symbol>
+  <symbol id="i-wide" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Zm14 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></symbol>
+  <symbol id="i-reach" viewBox="0 0 24 24"><path d="M4 4a11 11 0 0 0 16 16L4 4Zm8 8 5-5m-1-4a5 5 0 0 1 5 5M9 15l-5 6h13"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><path d="M3 4h18v16H3ZM3 17l6-6 5 5 3-3 4 4M17 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z"/></symbol>
+</defs></svg>
 <header class="bar">
   <div class="brand">
-    <svg class="mark" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
-      <circle class="earth" cx="11" cy="11" r="6"/><ellipse class="orbit" cx="11" cy="11" rx="10" ry="3.6" transform="rotate(-28 11 11)"/>
-    </svg>
-    <span class="name">OrbitalShadow</span><span class="scope" id="scope"></span>
+    <svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor">
+      <circle cx="20" cy="20" r="12.5" stroke-width="3.5"/>
+      <g transform="rotate(-37 20 20)">
+        <ellipse cx="20" cy="20" rx="22" ry="5" stroke="#131619" stroke-width="5"/>
+        <ellipse cx="20" cy="20" rx="22" ry="5" stroke="var(--accent)" stroke-width="1.8"/>
+        <circle cx="36" cy="16.6" r="3.2" fill="var(--accent)" stroke="#131619"/>
+      </g>
+    </svg>OrbitalShadow
   </div>
-  <nav class="nav" aria-label="Where to look">
-    <label class="sr" for="region">Region</label>
-    <select class="select" id="region"></select>
-    <form class="goto" id="goto" novalidate>
-      <label class="sr" for="coords">Any point: latitude, longitude</label>
-      <input class="field num" id="coords" type="text" inputmode="decimal" autocomplete="off" placeholder="lat, lon" aria-describedby="goto-error">
-      <button class="pill small" type="submit">Go</button>
-    </form>
-    <p class="goto-error" id="goto-error" role="alert" hidden></p>
+  <nav aria-label="Where to look">
+    <label class="place"><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span class="sr">Region</span>
+      <select id="region"></select><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+    </label>
+    <div class="popup">
+      <button id="locate" class="control" aria-expanded="false" aria-controls="goto" aria-label="Enter coordinates" title="Enter coordinates"><svg class="icon" aria-hidden="true"><use href="#i-target"/></svg><span>Coordinates</span></button>
+      <form id="goto" class="menu" novalidate hidden>
+        <label for="coords">Latitude, longitude</label>
+        <p>Find predicted passes over any point.</p>
+        <div class="line"><input id="coords" type="text" autocomplete="off" placeholder="27.6, -82.8" aria-describedby="goto-error">
+          <button class="primary" type="submit">Go</button></div>
+        <p id="goto-error" role="alert" hidden></p>
+      </form>
+    </div>
   </nav>
-  <div class="bar-end">
-    <p class="status num" id="status"><span class="next" id="countdown"></span><span id="stamp"></span></p>
-    <div class="actions">
-      <button class="pill small" type="button" id="export" data-label="Export PNG">Export PNG</button>
-      <button class="pill small" type="button" id="copy" data-label="Copy summary">Copy summary</button>
+  <button class="status" id="status" aria-label="View data source, time and summary">
+    <span id="countdown"></span>
+    <span id="stamp"></span>
+  </button>
+  <div class="popup">
+    <button class="control" id="tools" aria-expanded="false" aria-controls="options" title="Map tools"><svg class="icon" aria-hidden="true"><use href="#i-tools"/></svg>Tools</button>
+    <div class="menu" id="options" hidden>
+      <button id="wide" aria-pressed="false" hidden>Wide view</button>
+      <button id="planes" aria-pressed="true" hidden>Aircraft</button>
+      <button id="reach" aria-pressed="false" hidden>Commercial radar</button>
+      <button id="export" data-label="Export PNG">Export PNG</button>
+      <button id="copy" data-label="Copy summary">Copy summary</button>
     </div>
   </div>
+  <button class="square" id="guide" title="How to use the map" aria-label="How to use the map"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></button>
 </header>
 <p class="sr" id="say" role="status"></p>
 <main>
-  <section aria-labelledby="title">
-    <h1 id="title"></h1>
-    <p class="finding" id="finding"></p>
-    <p class="notice" id="notice" hidden></p>
+  <section class="schedule" aria-labelledby="title">
+    <div class="intro"><div class="line"><h1 id="title"></h1><span id="list-count"></span></div>
+      <p id="hint"></p>
+    </div>
+    <div role="group" aria-label="Time shown" id="tabs">
+      <button class="tab" data-view="past" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>Past <span id="past-h"></span> h</span></button>
+      <button class="tab" data-view="next" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-time"/></svg><span>Next <span id="next-h"></span> h</span></button>
+    </div>
+    <ol id="list" aria-label="Available selections"></ol>
+    <button id="overview"><svg class="icon" aria-hidden="true"><use href="#i-stats"/></svg><span><strong id="overview-label">Region summary</strong><small id="overview-result"></small></span><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
   </section>
+  <section class="stage" aria-label="Coverage map">
+    <div class="map-wrap" id="wrap" tabindex="0" aria-describedby="map-help">
+        <svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="map-label" preserveAspectRatio="xMidYMid meet">
+          <title id="map-label">Map</title>
+          <rect id="sea" fill="#0c1822" x="-100000" y="-100000" width="200000" height="200000"/>
+          <g id="g-land"></g><g id="g-grid"></g><g id="g-strips"></g><g id="g-pics"></g><g id="g-labels"></g><g id="g-trail"></g><g id="g-ships"></g>
+        </svg>
+        <div class="tip num" id="tip" hidden></div>
+        <div id="position" aria-hidden="true"></div><div class="scale num" id="scale" aria-hidden="true"></div>
+      </div>
+      <p class="sr" id="map-help">Drag or use the arrow keys to move, the mouse wheel or plus and minus to zoom. Outside the map, Left and Right step through the passes and Escape resets the view.</p>
+
+    <div class="zoom">
+      <button class="square" id="zin" aria-label="Zoom in"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      <button class="square" id="zout" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+      <button class="square" id="zfit" aria-label="Fit map"><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button>
+    </div>
+    <div class="key">
+      <button id="key-toggle" aria-expanded="true" aria-controls="legend"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg>Legend<svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <ul id="legend"></ul>
+    </div>
+    <section class="selection" id="selection" aria-label="Map selection" aria-live="polite">
+      <div class="line"><div id="selection-title"></div><button class="square" id="clear" aria-label="Clear selection" title="Clear selection" hidden><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+      <p id="result"></p><p id="sensor"></p>
+      <button id="inspect" aria-haspopup="dialog" class="primary"></button>
+    </section>
+  </section>
+</main>
+<dialog id="details" aria-labelledby="details-h">
+  <div class="dialog-head"><h2 id="details-h">Details</h2><button class="square dismiss" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <div id="detail"></div>
+</dialog>
+<dialog id="report" aria-labelledby="report-h">
+  <div class="dialog-head"><h2 id="report-h"><span id="scope"></span></h2><button class="square dismiss" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <p class="finding" id="finding"></p>
+  <p class="notice" id="notice" hidden></p>
 
   <dl class="kpis" aria-label="Summary">
     <div class="kpi"><dt id="k1-t"></dt><dd class="num" id="k1"></dd></div>
@@ -49,48 +130,7 @@
     <div class="kpi"><dt id="k4-t"></dt><dd class="num" id="k4"></dd></div>
   </dl>
 
-  <div class="grid">
-    <section class="card" aria-labelledby="map-h">
-      <div class="card-head">
-        <h2 id="map-h">Map</h2>
-        <div class="tabs" role="group" aria-label="Time shown" id="tabs">
-          <button class="tab" type="button" data-view="past" aria-pressed="true">Last <span id="past-h"></span> h: real pictures</button>
-          <button class="tab" type="button" data-view="next" aria-pressed="false">Next <span id="next-h"></span> h: strips</button>
-        </div>
-        <div class="zoom">
-          <button class="pill" type="button" id="planes" aria-pressed="true" hidden>Aircraft</button>
-          <button class="pill" type="button" id="zin" aria-label="Zoom in">+</button>
-          <button class="pill" type="button" id="zout" aria-label="Zoom out">&minus;</button>
-          <button class="pill" type="button" id="zfit">Fit</button>
-        </div>
-      </div>
-      <div class="map-wrap" id="wrap" tabindex="0" aria-describedby="map-help">
-        <svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="map-label" preserveAspectRatio="xMidYMid meet">
-          <title id="map-label">Map</title>
-          <rect id="sea" fill="#101014" x="-100000" y="-100000" width="200000" height="200000"/>
-          <g id="g-land"></g><g id="g-grid"></g><g id="g-strips"></g><g id="g-pics"></g><g id="g-trail"></g><g id="g-ships"></g>
-        </svg>
-        <div class="tip num" id="tip" hidden></div>
-        <div class="scale num" id="scale" aria-hidden="true"></div>
-      </div>
-      <p class="sr" id="map-help">Drag or use the arrow keys to move, the mouse wheel or plus and minus to zoom. Outside the map, Left and Right step through the passes and Escape resets the view.</p>
-      <ul class="legend" id="legend"></ul>
-    </section>
-
-    <aside class="side">
-      <section class="card" aria-labelledby="detail-h" aria-live="polite">
-        <div class="card-head"><h2 id="detail-h">Details</h2><button class="pill" type="button" id="clear" hidden>Clear</button></div>
-        <div id="detail"></div>
-      </section>
-      <section class="card" aria-labelledby="list-h">
-        <div class="card-head"><h2 id="list-h">Passes</h2><span class="muted num" id="list-count"></span>
-          <button class="pill" type="button" id="wide" aria-pressed="false" hidden>Wide view</button>
-          <button class="pill" type="button" id="reach" aria-pressed="false" hidden>Commercial radar</button></div>
-        <ol class="passes" id="list"></ol>
-      </section>
-    </aside>
-  </div>
-
+  <p id="built"></p>
   <footer>
     <p id="foot-how"></p>
     <p>Data: ship positions <a href="https://www.digitraffic.fi/en/" rel="noopener">Digitraffic</a> &copy; Fintraffic, CC BY 4.0;
@@ -99,12 +139,22 @@
        contains modified Copernicus Sentinel data (ESA); Landsat courtesy of USGS; MODIS and VIIRS from NASA (CMR, Worldview); orbits from CelesTrak; coastline from Natural Earth (public domain).
        Made with <a href="https://github.com/DaltonCarde/orbital-shadow" rel="noopener">OrbitalShadow</a> <span id="version"></span>.</p>
   </footer>
-</main>
 
+</dialog>
+<dialog id="help" aria-labelledby="help-h">
+  <div class="dialog-head"><h2 id="help-h">How to use the map</h2><button class="square dismiss" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <ol class="steps">
+    <li><strong>Choose a place</strong><p>Pick a region to check free satellite pictures. Choose World to follow satellites, or enter coordinates to predict passes over a point.</p></li>
+    <li><strong>Choose a pass</strong><p>A pass is one flight over the area. Past passes show pictures in the catalogue. Future passes show where a satellite could look. ESA’s radar plans can change.</p></li>
+    <li><strong>Select a dot on the map</strong><p>Green dots mark positions inside a picture. Light grey dots are inside the satellite’s viewing strip only. Select a dot for its history and next pass.</p></li>
+  </ol>
+  <p>Use Tools for extra layers, PNG export and a text summary. Open the summary for data sources and timing.</p>
+  <h3>Keyboard shortcuts</h3><p>On the map, use the arrow keys to move and + or − to zoom. Outside the map, use ← and → to step through passes. Esc closes a panel or resets the view.</p>
+</dialog>
 <dialog class="viewer" id="viewer" aria-labelledby="viewer-h">
   <div class="viewer-head">
     <h2 id="viewer-h"></h2>
-    <div class="zoom">
+    <div class="line">
       <button class="pill small" type="button" id="v-prev">Previous</button>
       <button class="pill small" type="button" id="v-next">Next</button>
       <button class="pill small" type="button" id="v-close">Close</button>

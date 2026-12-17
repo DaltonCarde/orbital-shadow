@@ -117,8 +117,9 @@ function showWorld(target = null) {
     dot(point.lat, point.lon, 7, { class: "point" }, $("g-trail"));
     predictions = predict(point.lat, point.lon, clock());
   } else predictions = [];
+  $("list").scrollTop = 0;
   $("tabs").hidden = true; $("wide").hidden = true; $("reach").hidden = true; $("planes").hidden = true;
-  $("zfit").textContent = point ? "Fit area" : "Whole world";
+  fitLabel(point ? "Fit area" : "Whole world");
   worldText();
   fitWorld();
   worldTick(clock());
@@ -147,7 +148,7 @@ function worldTick(now) {
   const next = predictions.filter((p) => !p.dark && p.t > now - 300000)[0];
   if (point && next) {
     const live = Math.abs(next.t - now) <= 300000;
-    return [live ? `${next.sat} overhead now` : `Next pass: ${next.sat} in ${countdown(next.t - now)}`, live];
+    return [live ? `${prettyName(next.sat)} overhead now` : `Next pass: ${prettyName(next.sat)} in ${countdown(next.t - now)}`, live];
   }
   return [`${W.sats.filter((_, si) => canSee(si, now)).length} of ${W.sats.length} satellites can see the ground now`, false];
 }
@@ -157,14 +158,18 @@ function worldText() {
   const seen = predictions.filter((p) => !p.dark), now = clock();
   $("scope").textContent = title;
   document.title = `OrbitalShadow: ${title}`;
-  $("title").textContent = point ? `Which free satellites pass over ${title} next` : "Where the free imaging satellites are now";
+  $("title").textContent = point ? "Predicted passes" : "Satellites in orbit";
+  $("hint").textContent = point ? `Choose a pass over ${title}. Predictions show possible coverage only.`
+    : "Choose a satellite to follow its path, or enter coordinates for pass predictions.";
+  $("overview-label").textContent = point ? "Point summary" : "World summary";
+  $("overview-result").textContent = point ? `${seen.length} predicted passes · 24 h` : `${W.sats.length} satellites tracked`;
   $("map-label").textContent = `World map with the ground tracks and live picture strips of ${W.sats.length} free imaging satellites`;
-  $("stamp").textContent = `Orbits from ${DATA.built}`;
+  $("built").textContent = `Orbits from ${DATA.built}`;
   kpi(1, "Satellites tracked", String(W.sats.length), "Sentinel-1, Sentinel-2, Landsat, MODIS, VIIRS");
   kpi(2, "Can see the ground now", String(W.sats.filter((_, si) => canSee(si, now)).length), "cameras need daylight");
   if (point) {
     kpi(3, "Predicted passes", String(seen.length), `next 24 h${predictions.length > seen.length ? `, ${predictions.length - seen.length} more in the dark` : ""}`);
-    kpi(4, "Next pass", seen.length ? `${when(seen[0].t)} UTC` : "none in window", seen.length ? seen[0].sat : "");
+    kpi(4, "Next pass", seen.length ? `${when(seen[0].t)} UTC` : "none in window", seen.length ? prettyName(seen[0].sat) : "");
   } else {
     kpi(3, "Tracks saved until", `${when(TEND)} UTC`, "rebuild the map for more");
     kpi(4, "Next pass", "pick a point", "a region above, or lat, lon");
@@ -172,9 +177,9 @@ function worldText() {
   const cmd = point && (point.key ? `python -m orbital_shadow.webmap --region ${point.key}`
     : `python -m orbital_shadow.report --lat ${point.lat} --lon ${point.lon} --past`);
   $("finding").textContent = point
-    ? `${seen.length} passes over ${title} in the next 24 h, predicted from orbits${seen.length ? `; next: ${seen[0].sat} at ${when(seen[0].t)} UTC` : ""}. `
+    ? `${seen.length} passes over ${title} in the next 24 h, predicted from orbits${seen.length ? `; next: ${prettyName(seen[0].sat)} at ${when(seen[0].t)} UTC` : ""}. `
       + `These are not checked against the picture catalogues: for real pictures, run ${cmd}.`
-    : `Live positions of ${W.sats.length} free imaging satellites. Each glowing band is the strip a satellite can see right now; `
+    : `Positions of ${W.sats.length} free imaging satellites. Each solid band is the strip a satellite can see right now; `
       + "dashed bands are cameras over the night side. Pick a region above, or type a latitude and longitude.";
   $("foot-how").textContent = "World view: ground tracks worked out from CelesTrak orbits when the page was built, moved by "
     + "your clock. Predicted passes are where a satellite can look, not proof that it took a picture.";
@@ -194,34 +199,28 @@ function drawWorld() {
     if (ring) el("path", { d: wrapPath(ring), class: `strip ${p.kind} on` }, $("g-pics"));
   }
   renderWorldList();
-  legendItems([["box", "var(--radar)", "Radar (Sentinel-1)"], ["box", "var(--optical)", "Camera (Sentinel-2, Landsat)"],
-    ["box", "var(--wide)", "Wide view (MODIS, VIIRS)"], ["dot", "var(--text)", "Satellite now"],
-    ["ring", "var(--warning)", "Your point"]].slice(0, point ? 5 : 4));
-  $("clear").hidden = wpicked === null;
+  legendItems([["line-key", "var(--radar)", "Radar"], ["line-key", "var(--optical)", "Camera"],
+    ["line-key", "var(--wide)", "Wide view"], ["dot", "var(--text)", "Satellite"],
+    ["dashed", "var(--muted)", "Night side"], ["ring", "var(--warning)", "Your point"]].slice(0, point ? 6 : 5));
+  const pass = predictions[wpicked?.pass], sat = W.sats[wpicked?.sat];
+  selection(pass || (sat && {sat:sat.name, kind:sat.kind}), "", pass ?
+    (pass.dark ? "Too dark for this camera" : `Predicted pass · ${pass.km} km from track`) :
+    sat ? KIND_NAME[sat.kind] + " · " + (canSee(wpicked.sat, clock()) ? "Can see the ground" : "Out of view") : "", "View details");
 }
 
 function renderWorldList() {
-  const list = $("list");
-  list.replaceChildren();
-  shownList = point ? predictions.map((p, i) => ({ ...p, i })) : W.sats.map((s, i) => ({ sat: s.name, kind: s.kind, i }));
-  $("list-count").textContent = point ? `${predictions.length} predicted passes` : `${W.sats.length} satellites`;
-  if (!shownList.length) h("li", {}, list).appendChild(h("p", { class: "empty-list" }, null, "No passes over this point in the saved tracks."));
+  const items = point ? predictions.map((p,i) => ({...p,i})) : W.sats.map((s,i) => ({sat:s.name, kind:s.kind, i}));
+  startList(items, point ? "predicted passes" : "satellites", "No passes over this point in the saved tracks.");
   const now = clock();
-  for (const p of shownList) {
-    const on = point ? wpicked && wpicked.pass === p.i : wpicked && wpicked.sat === p.i;
-    const b = h("button", { type: "button", class: "pass", "aria-pressed": String(!!on) }, h("li", {}, list));
-    h("span", { class: "kind", "aria-hidden": "true", style: `background:var(--${p.kind})` }, b);
-    h("span", { class: "sat-name" }, b, p.sat);
-    if (point) {
-      h("span", { class: `badge ${p.dark ? "dark" : "predicted"}` }, b, p.dark ? "too dark" : "predicted");
-      h("span", { class: "meta num" }, b, `${when(p.t)} UTC · ${p.km} km ${p.km < 5 ? "below" : p.right ? "right" : "left"} of the track`);
-    } else {
-      const sees = canSee(p.i, now);
-      h("span", { class: `badge ${sees ? "next" : "dark"}` }, b, sees ? "can see" : "night side");
-      const at = subAt(p.i, now);
-      h("span", { class: "meta num" }, b, at ? `now over ${at[0].toFixed(1)}, ${at[1].toFixed(1)}` : "outside the saved tracks");
-    }
-    b.addEventListener("click", () => { pickWorld(on ? null : point ? { pass: p.i } : { sat: p.i }); revealMap(); });
+  for (const p of items) {
+    const on = point ? wpicked?.pass === p.i : wpicked?.sat === p.i;
+    const at = !point && subAt(p.i, now);
+    const summary = point ?
+      `${p.dark ? "Too dark" : "Predicted"} · ${p.km} km ${p.km < 5 ? "below" : p.right ? "right" : "left"} of track`
+      : at ? `${canSee(p.i, now) ? "Can see" : "Night side"} · ${at[0].toFixed(1)}, ${at[1].toFixed(1)}` : "Outside saved tracks";
+    listRow(p, on, summary, () => {
+      if (on) $("inspect").click(); else pickWorld(point ? {pass:p.i} : {sat:p.i});
+    });
   }
 }
 
@@ -233,7 +232,7 @@ function pickWorld(sel) {
     h("p", { class: "muted" }, box, point ? "Pick a predicted pass to see its strip." : "Pick a satellite, or click one on the map.");
   } else if (sel.sat !== undefined) {
     const sat = W.sats[sel.sat], at = subAt(sel.sat, clock());
-    h("h3", {}, box, sat.name);
+    h("h3", {}, box, prettyName(sat.name));
     h("p", { class: "muted" }, box, `${KIND_NAME[sat.kind]}, strip ${sat.side === "both" ? `${2 * sat.far} km wide, centred`
       : `${sat.near}-${sat.far} km to the right of its path`}.`);
     if (at) h("p", { class: "num" }, box, `Now over ${at[0].toFixed(2)}, ${at[1].toFixed(2)}: `
@@ -241,7 +240,7 @@ function pickWorld(sel) {
     if (at) zoomTo([at], 0, 2400);
   } else {
     const p = predictions[sel.pass];
-    h("h3", {}, box, `${p.sat} · ${when(p.t)} UTC`);
+    h("h3", {}, box, `${prettyName(p.sat)} · ${when(p.t)} UTC`);
     h("p", { class: "muted" }, box, `${KIND_NAME[p.kind]} pass, predicted from its orbit: the point is ${p.km} km `
       + `${p.km < 5 ? "below" : p.right ? "right" : "left"} of its track.`);
     h("p", {}, box, p.dark ? "Too dark: its camera needs the sun higher than this." : "Within its strip. Whether the "

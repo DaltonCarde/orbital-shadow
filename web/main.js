@@ -59,7 +59,7 @@ function goPoint(lat, lon) {
 $("goto").addEventListener("submit", (e) => {
   e.preventDefault();
   const at = parsePoint($("coords").value);
-  if (at) { goPoint(...at); return; }
+  if (at) { goPoint(...at); closeMenus(); $("locate").focus(); return; }
   $("goto-error").textContent = "Type a latitude (-85 to 85) and a longitude (-180 to 180), like 27.6, -82.8";
   $("goto-error").hidden = false; $("coords").setAttribute("aria-invalid", "true");
 });
@@ -67,7 +67,8 @@ $("goto").addEventListener("submit", (e) => {
 function tick() {
   const now = clock();
   const [text, overhead] = mode === "world" ? worldTick(now) : regionTick(now);
-  $("countdown").textContent = `${text}${live ? "" : " (replaying saved time)"}`;
+  $("countdown").textContent = text;
+  $("stamp").textContent = (live ? "Built " : DATA.notice ? "Demo replay · " : "Replay · ") + DATA.built;
   $("countdown").classList.toggle("now", overhead);
 }
 setInterval(tick, 1000);
@@ -94,6 +95,10 @@ svg.addEventListener("wheel", (e) => { e.preventDefault(); const [x, y] = toMap(
 let drag = null;
 svg.addEventListener("pointerdown", (e) => { drag = { sx: e.clientX, sy: e.clientY, vb: { ...vb }, moved: false, id: e.pointerId }; });
 svg.addEventListener("pointermove", (e) => {
+  const [mx,my] = toMap(e);
+  const lat = -my / S, lon = mx / (K * S);
+  $("position").textContent = Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+    ? `${Math.abs(lat).toFixed(3)}°${lat < 0 ? "S" : "N"}  ${Math.abs(lon).toFixed(3)}°${lon < 0 ? "W" : "E"}` : "";
   if (drag) {
     const ctm = svg.getScreenCTM();
     if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 3) {
@@ -105,7 +110,7 @@ svg.addEventListener("pointermove", (e) => {
   }
   const d = nearest(e);
   svg.classList.toggle("hot", d.i !== undefined || d.s !== undefined);
-  if (d.s !== undefined && mode === "world") tip.textContent = W.sats[+d.s].name;
+  if (d.s !== undefined && mode === "world") tip.textContent = prettyName(W.sats[+d.s].name);
   else if (d.i !== undefined && mode === "region") {
     const s = R.ships[+d.i], speed = `${s[3] === null ? "speed unknown" : s[3] + " kn"}`;
     tip.textContent = s[6] === "plane" ? `${label(s)} · ${speed} · now, not counted`
@@ -114,17 +119,20 @@ svg.addEventListener("pointermove", (e) => {
   } else { tip.hidden = true; return; }
   const box = wrap.getBoundingClientRect();
   tip.style.left = `${Math.min(e.clientX - box.left + 12, box.width - 220)}px`;
-  tip.style.top = `${e.clientY - box.top + 12}px`;
   tip.hidden = false;
+  const y = e.clientY - box.top;
+  tip.style.top = (y + 12 + tip.offsetHeight > box.height ? Math.max(0, y - 12 - tip.offsetHeight) : y + 12) + "px";
 });
 svg.addEventListener("pointerup", (e) => {
   const wasDrag = drag && drag.moved, d = nearest(e, e.pointerType === "mouse" ? 8 : 16);
   drag = null; svg.classList.remove("dragging");
+  tip.hidden = true;
   if (wasDrag) return;
   if (mode === "region" && d.i !== undefined) pickShip(+d.i);
   if (mode === "world" && d.s !== undefined) pickWorld({ sat: +d.s });
 });
-svg.addEventListener("pointerleave", () => { tip.hidden = true; svg.classList.remove("hot"); });
+svg.addEventListener("pointercancel", () => { drag = null; svg.classList.remove("dragging"); });
+svg.addEventListener("pointerleave", () => { $("position").textContent = ""; tip.hidden = true; svg.classList.remove("hot"); });
 
 // keys: on the map, arrows pan and +/- zoom; elsewhere Left/Right step through the passes; Esc resets
 wrap.addEventListener("keydown", (e) => {
@@ -146,18 +154,24 @@ function stepPass(dir) {
   showInList();
 }
 document.addEventListener("keydown", (e) => {
-  if (e.defaultPrevented || $("viewer").open || (e.target instanceof Element && e.target.closest("input, select, textarea"))) return;
-  if (e.key === "Escape") reset();
+  if (document.querySelector("dialog[open]")) return;
+  if (e.key === "Escape" && document.querySelector(".menu:not([hidden])")) {
+    closeMenus(true); return;
+  }
+  if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("input, select, textarea"))) return;
+  if (e.key === "Escape") {
+    if (smallMap.matches && !$("legend").hidden) showLegend(false); else reset();
+  }
   else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { stepPass(e.key === "ArrowRight" ? 1 : -1); e.preventDefault(); }
 });
 $("zin").addEventListener("click", () => zoom(1 / 1.3));
 $("zout").addEventListener("click", () => zoom(1.3));
 $("zfit").addEventListener("click", () => (mode === "world" ? fitWorld() : fitRegion()));
-$("clear").addEventListener("click", () => (mode === "world" ? pickWorld(null) : pickPass(null)));
+$("clear").addEventListener("click", reset);
 $("wide").addEventListener("click", () => {
   showWide = !showWide;
   $("wide").setAttribute("aria-pressed", String(showWide));
-  pickPass(null);
+  reset();
 });
 $("planes").addEventListener("click", () => {
   showPlanes = !showPlanes;
@@ -167,15 +181,17 @@ $("planes").addEventListener("click", () => {
 $("reach").addEventListener("click", () => {
   showReach = !showReach;
   $("reach").setAttribute("aria-pressed", String(showReach));
-  if (showReach) document.querySelector('.tab[data-view="next"]').click();  // reach strips are only upcoming
-  else pickPass(null);
+  if (showReach && view !== "next") document.querySelector('.tab[data-view="next"]').click();  // reach strips are only upcoming
+  else reset();
 });
 document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
+  if (view === b.dataset.view) return;
   view = b.dataset.view;
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-pressed", String(t === b)));
-  pickPass(null);
+  $("list").scrollTop = 0;
+  reset();
 }));
-window.addEventListener("resize", applyView);
+new ResizeObserver(applyView).observe(wrap);
 
 // quicklook viewer: the pass's previews, large, one after another (they load from Copernicus only when shown)
 let shots = [], shot = 0, shotPass = null;
@@ -183,7 +199,7 @@ function openViewer(p, list, i) { shots = list; shotPass = p; showShot(i); $("vi
 function showShot(i) {
   shot = (i + shots.length) % shots.length;
   const x = shots[shot];
-  $("viewer-h").textContent = `${shotPass.sat} · ${when(shotPass.t)} UTC · ${shot + 1} of ${shots.length}`;
+  $("viewer-h").textContent = `${prettyName(shotPass.sat)} · ${when(shotPass.t)} UTC · ${shot + 1} of ${shots.length}`;
   $("v-img").hidden = false; $("v-img").src = x.quicklook; $("v-img").alt = `Quicklook of ${x.name}`;
   $("v-cap").textContent = `${x.name.replace(/\.SAFE$/, "")}: ${ships(x.ships)} inside. Quicklooks are rough previews, not map-aligned.`;
   $("v-prev").hidden = $("v-next").hidden = shots.length < 2;
@@ -200,7 +216,7 @@ $("viewer").addEventListener("keydown", (e) => {
 // export the map as a PNG (the SVG drawn with the page's own style), and copy a one-paragraph summary
 function summaryText() {
   return `OrbitalShadow ${DATA.version}, ${$("scope").textContent} (built ${DATA.built}): ${$("finding").textContent}`
-    + ` ${$("countdown").textContent}.` + (DATA.notice ? " Demo snapshot." : "");
+    + ` ${$("countdown").textContent}.` + (DATA.notice ? " Demo snapshot." : live ? "" : " Replaying saved time.");
 }
 async function copyText(text) {
   if (navigator.clipboard) return navigator.clipboard.writeText(text);
@@ -243,6 +259,47 @@ $("export").addEventListener("click", () => {
   img.onerror = () => say("Export failed", $("export"));
   img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(copy));
 });
+
+// One open toolbar panel at a time. Dialog focus and Escape are handled natively.
+function closeMenus(restore = false) {
+  for (const button of document.querySelectorAll(".popup > button")) {
+    const panel = $(button.getAttribute("aria-controls"));
+    if (restore && !panel.hidden) button.focus();
+    panel.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+  }
+}
+for (const button of document.querySelectorAll(".popup > button")) {
+  button.addEventListener("click", () => {
+    const panel = $(button.getAttribute("aria-controls")), open = panel.hidden;
+    closeMenus();
+    panel.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+    if (open && panel === $("goto")) $("coords").focus();
+  });
+}
+document.addEventListener("pointerdown", e => { if (!e.target.closest(".popup")) closeMenus(); });
+document.addEventListener("focusin", e => { if (!e.target.closest(".popup")) closeMenus(); });
+for (const [id, panel] of Object.entries({overview:"report",status:"report",guide:"help",inspect:"details"})) {
+  $(id).addEventListener("click", () => {
+    $(panel).showModal();
+    $(panel).scrollTop = 0;
+  });
+}
+for (const button of document.querySelectorAll(".dismiss")) button.onclick = () => button.closest("dialog").close();
+for (const dialog of document.querySelectorAll("dialog")) dialog.addEventListener("click", e => {
+  if (e.target !== dialog) return;
+  const r = dialog.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+});
+const smallMap = matchMedia("(max-width: 1000px)");
+function showLegend(open) {
+  $("legend").hidden = !open;
+  $("key-toggle").setAttribute("aria-expanded", String(open));
+}
+$("key-toggle").onclick = () => showLegend($("legend").hidden);
+smallMap.addEventListener("change", () => showLegend(!smallMap.matches));
+showLegend(!smallMap.matches);
 
 $("version").textContent = DATA.version;
 fillSwitcher();
