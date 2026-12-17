@@ -128,14 +128,17 @@ class Feeds(unittest.TestCase):
         snap = json.loads((webmap.WEB_DIR / webmap.SNAPSHOT_FILE).read_text(encoding="utf-8"))
         snap["regions"] = {"baltic": snap["regions"]["baltic"]}
         plain = webmap.from_snapshot(snap)["regions"]["baltic"]
-        n, lat, lon, sog, *_ = snap["regions"]["baltic"]["targets"][0]
-        plane = {"mmsi": "a41412", "lat": lat, "lon": lon, "sog": 430.0, "time": 0, "kind": "plane", "name": "DAL578"}
+        # an aircraft over every ship: any leak would change a picture, strip or ESA-plan count
+        planes = [{"mmsi": f"a{n}", "lat": lat, "lon": lon, "sog": 430.0, "time": 0, "kind": "plane", "name": "DAL578",
+                   "cog": 90.0} for n, lat, lon, *_ in snap["regions"]["baltic"]["targets"]]
         with mock.patch("orbital_shadow.webmap.build", wraps=webmap.build) as build:
             webmap.from_snapshot(snap)
         args, kwargs = build.call_args
-        with_plane = webmap.build(args[0] + [plane], *args[1:], **kwargs)
-        self.assertEqual(with_plane["passes"], plain["passes"])
-        self.assertEqual(with_plane["ships"][-1][3:], [430.0, [], [], "plane", "DAL578", None])
+        with_planes = webmap.build(args[0] + planes, *args[1:], **kwargs)
+        self.assertTrue(any(p.get("planned") for p in plain["passes"]))  # ESA plans are part of what is compared
+        for key in ("passes", "box", "ahead"):
+            self.assertEqual(with_planes[key], plain[key], key)
+        self.assertEqual(with_planes["ships"][-1][3:], [430.0, [], [], "plane", "DAL578", None])
 
 
 class Coastline(unittest.TestCase):
